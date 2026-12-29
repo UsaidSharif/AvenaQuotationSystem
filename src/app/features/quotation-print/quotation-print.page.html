@@ -98,7 +98,7 @@
         <h2 class="section-title">DETAILED PRODUCT SPECIFICATION</h2>
         <table class="standard-table specification-table"><tbody>
           <tr><th>Product / Variety</th><td>{{ productDisplay(record) }}</td><th>Processing</th><td>{{ record.snapshots.product.process }}</td></tr>
-          <tr><th>Broken</th><td>{{ percent(record.snapshots.product.brokenPercent) }}</td><th>Average Grain Length</th><td>{{ record.snapshots.product.aglMm | number:'1.0-2' }}mm</td></tr>
+          <tr><th>Broken</th><td>{{ percent(record.snapshots.product.brokenPercent) }}</td><th>Average Grain Length</th><td>{{ record.snapshots.product.aglMm == null ? 'Not specified' : (record.snapshots.product.aglMm | number:'1.0-2') + ' mm' }}</td></tr>
           <tr><th>Moisture</th><td>{{ percent(record.snapshots.product.moistureMaxPercent) }}</td><th>Yellow Grains</th><td>{{ percent(record.snapshots.product.yellowGrainsMaxPercent) }}</td></tr>
           <tr><th>Damaged / Discoloured</th><td>{{ percent(record.snapshots.product.damagedDiscolouredMaxPercent) }}</td><th>Paddy Grains</th><td>{{ percent(record.snapshots.product.paddyGrainsPercent, '') }}</td></tr>
           <tr><th>Chalky Grains</th><td>{{ percent(record.snapshots.product.chalkyGrainsMaxPercent) }}</td><th>Foreign Matter</th><td>{{ percent(record.snapshots.product.foreignMatterPercent, '') }}</td></tr>

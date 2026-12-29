@@ -1,35 +1,22 @@
-# Local File Storage
+# Working data and backups in v2.3
 
-Business records are stored in the selected JSON file. IndexedDB is used only to remember the selected file handle so the app can try to reconnect on a later visit. Business records are not stored in IndexedDB or localStorage.
+Each browser profile keeps one working session per site in IndexedDB. It includes company and bank details, master data and saved quotations. Switching browser profiles, computers or site addresses does not transfer that session.
 
-## Main data file
+## Save and recover
 
-All application records are stored in one JSON document, normally:
+- Save your edits before closing. **Close session** keeps saved records and the current disk link. Choose **Resume saved session** to reopen them.
+- **Download backup** exports a complete JSON copy. Keep dated copies outside the browser, especially before clearing site data or replacing a session. The quotation CSV is only a register.
+- **Open existing data file** and **Import other file** validate the selected JSON before asking to replace the working session. Confirming replaces the previous browser copy, including a closed session. The imported file stays unlinked.
+- **Create new data file** starts a browser session with demo records. To create a disk copy, use **Link disk file** or **Download backup**.
 
-```text
-Documents\Avena Quotation System\avena-data.json
-```
+## Optional disk copy
 
-The JSON contains:
+Use **Data File & Backups → Link disk file** in Chrome or Edge on HTTPS or localhost. Select a new file or a file you intend to overwrite. Linking writes the browser copy to disk. To read an existing file, import it first.
 
-- company profile and bank details
-- application defaults
-- buyers
-- products/specifications
-- supplier/mill prices
-- packaging records
-- logistics/freight rates
-- commission agents
-- saved quotations and quotation statuses
+The browser and disk save times are separate. If a disk update fails, the browser copy remains available. Retry with **Save now** or download a backup. Avoid editing the linked JSON externally while working.
 
-## Save behavior
+## Upgrading and working in several tabs
 
-When you press a Save/Add/Delete/Status action, the in-memory data is updated and the full current data set is written back to the selected JSON file.
+Close older versions in other tabs before using v2.3. Older browser sessions remain available. For safety, v2.3 ignores disk links created by earlier releases. Check your records and link the intended file again.
 
-## Reopening
-
-The app stores the selected file handle in IndexedDB and attempts to restore access when it starts. The browser may require the user to grant permission again. If automatic reconnection is unavailable, choose **Reconnect last file** or open the JSON file again. Clearing browser site data removes the remembered handle, not the JSON file itself.
-
-## Backups
-
-The current app does not create JSON backup copies and does not include an in-app restore function. To back up the database, close or save the file and copy `avena-data.json` using File Explorer or another file backup tool. The **Save quotation CSV** action exports the quotation register only; it is not a full database backup.
+If another tab saves first, a stale tab cannot overwrite its changes. Copy any unsaved edits, reload, and reapply them to the current records. This protection applies within the same browser profile and site.

@@ -8,6 +8,7 @@ import {
   demoProducts, demoSettings, demoSupplierPrices,
 } from '../data/demo-data';
 import { createDefaultQuotationDocument } from '../data/quotation-document.defaults';
+import { revisionKey, validateBundle } from './bundle-validation';
 import { LocalFileDataService } from './local-file-data.service';
 import { createId, nowIso } from '../../shared/utils/ids';
 import { inferPaymentMethod } from '../../shared/utils/commercial-terms';
@@ -20,7 +21,8 @@ function normalizeProduct(item: Product): Product {
     yellowGrainsMaxPercent: item.yellowGrainsMaxPercent ?? 0,
     damagedDiscolouredMaxPercent: item.damagedDiscolouredMaxPercent ?? 0,
     paddyGrainsPercent: item.paddyGrainsPercent ?? 0,
-    chalkyGrainsMaxPercent: item.chalkyGrainsMaxPercent ?? 0,
+    aglMm: item.aglMm ?? null,
+    chalkyGrainsMaxPercent: item.chalkyGrainsMaxPercent ?? null,
     foreignMatterPercent: item.foreignMatterPercent ?? 0,
     otherVarietiesAdmixtureMaxPercent: item.otherVarietiesAdmixtureMaxPercent ?? 0,
     sortexStatus: item.sortexStatus ?? 'As per agreed specification',
@@ -112,8 +114,14 @@ export class AppStoreService {
 
   readonly dataFileConnected = this.file.connected;
   readonly dataFileName = this.file.fileName;
-  readonly rememberedDataFileName = this.file.rememberedFileName;
-  readonly pendingOpenFileName = this.file.pendingOpenFileName;
+  readonly closedName = this.file.closedName;
+  readonly diskStatus = this.file.diskStatus;
+  readonly diskWarning = this.file.diskWarning;
+  readonly conflict = this.file.conflict;
+  readonly startupError = signal('');
+  readonly importNotice = signal('');
+  readonly sessionGeneration = signal(0);
+  get sessionRevision(): number { return this.file.sessionRevision; }
   readonly lastSavedAt = this.file.lastSavedAt;
   readonly fileApiSupported = this.file.fileApiSupported;
 
@@ -122,20 +130,28 @@ export class AppStoreService {
     try {
       const bundle = await this.file.restoreDataFile();
       if (bundle) {
-        this.validateBundle(bundle);
-        this.loadBundle(bundle);
+        this.loadBundle(this.prepareBundle(bundle, false));
+        this.file.showSession();
       }
-    } catch {
-      // Keep the file gate available so the user can choose another file.
+    } catch (error) {
+      this.startupError.set(error instanceof Error ? error.message : 'Could not restore your session.');
     } finally {
       this.initialized.set(true);
     }
   }
 
   async openDataFile(): Promise<void> {
-    const bundle = await this.file.openDataFile();
-    this.validateBundle(bundle);
-    this.loadBundle(bundle);
+    let prepared!: BackupBundle;
+    await this.file.openDataFile(bundle => prepared = this.prepareBundle(bundle));
+    this.loadBundle(prepared);
+    this.importNotice.set('Data file imported successfully. Use Link disk file to save changes to disk.');
+  }
+
+  async resumeSession(): Promise<void> {
+    const bundle = this.file.closedBundle();
+    const prepared = this.prepareBundle(bundle, false);
+    await this.file.setClosed(false);
+    this.loadBundle(prepared);
   }
 
   async createNewDataFile(): Promise<void> {
@@ -151,11 +167,12 @@ export class AppStoreService {
 
   async linkDiskFile(): Promise<void> {
     this.requireDataFile();
-    await this.file.linkDiskFile(this.exportBundle());
+    await this.file.linkDiskFile();
   }
 
-  closeDataFile(): void {
-    this.file.disconnect();
+  async closeDataFile(): Promise<void> {
+    await this.file.setClosed(true);
+    this.importNotice.set('');
     this.clearMemory();
   }
 
@@ -204,6 +221,11 @@ export class AppStoreService {
   deleteLogistics = (id: string) => this.deleteCollection(this.logistics, id);
   deleteAgent = (id: string) => this.deleteCollection(this.agents, id);
 
+  hasRevision(number: string, revision: string, exceptId: string): boolean {
+    const key = revisionKey(number, revision);
+    return this.quotations().some(item => item.id !== exceptId && revisionKey(item.quoteNumber, item.document.revisionNo) === key);
+  }
+
   async saveQuotation(value: QuotationRecord): Promise<void> {
     const previous = this.quotations();
     const existing = previous.find(item => item.id === value.id);
@@ -212,6 +234,9 @@ export class AppStoreService {
     }
 
     const timestamp = nowIso();
+    if (this.hasRevision(value.quoteNumber, value.document.revisionNo, value.id)) {
+      throw new Error('This quotation number and revision already exist. Choose a different revision.');
+    }
     const shouldLock = value.document.documentStatus === 'Final';
     const record: QuotationRecord = {
       ...value,
@@ -356,7 +381,18 @@ export class AppStoreService {
     await this.file.writeCurrent(this.exportBundle());
   }
 
-  private loadBundle(bundle: BackupBundle): void {
+  private prepareBundle(bundle: BackupBundle, importing = true): BackupBundle {
+    this.validateBundle(bundle);
+    if (importing) {
+      if (!bundle.company.id || !bundle.company.legalName || !bundle.settings.id || !Number.isFinite(bundle.settings.spotExchangeRate)) {
+        throw new Error('Incomplete company or settings data.');
+      }
+      for (const quote of bundle.quotations) {
+        if (!quote?.snapshots?.company?.id || !quote.document?.revisionNo || !quote.document.documentStatus) {
+          throw new Error('Missing quotation snapshot, revision or document status.');
+        }
+      }
+    }
     const company = { ...structuredClone(demoCompany), ...structuredClone(bundle.company) };
     const settings = { ...structuredClone(demoSettings), ...structuredClone(bundle.settings) };
     const products = structuredClone(bundle.products).map(normalizeProduct);
@@ -419,15 +455,23 @@ export class AppStoreService {
       };
     });
 
-    this.company.set(company);
-    this.settings.set(settings);
+    const prepared = { ...bundle, company, settings, products, packaging, logistics, quotations };
+    if (importing) validateBundle(prepared);
+    return prepared;
+  }
+
+  private loadBundle(bundle: BackupBundle): void {
+    this.company.set(bundle.company);
+    this.settings.set(bundle.settings);
     this.buyers.set(sortByUpdatedAt(structuredClone(bundle.buyers)));
-    this.products.set(sortByUpdatedAt(products));
+    this.products.set(sortByUpdatedAt(bundle.products));
     this.supplierPrices.set(sortByUpdatedAt(structuredClone(bundle.supplierPrices)));
-    this.packaging.set(sortByUpdatedAt(packaging));
-    this.logistics.set(sortByUpdatedAt(logistics));
+    this.packaging.set(sortByUpdatedAt(bundle.packaging));
+    this.logistics.set(sortByUpdatedAt(bundle.logistics));
     this.agents.set(sortByUpdatedAt(structuredClone(bundle.agents)));
-    this.quotations.set(sortByUpdatedAt(quotations));
+    this.quotations.set(sortByUpdatedAt(bundle.quotations));
+    this.startupError.set('');
+    this.sessionGeneration.update(value => value + 1);
     this.ready.set(true);
   }
 

@@ -177,7 +177,8 @@ export class QuotationPrintPage implements OnInit {
         .filter(Boolean).join(', ');
   }
 
-  percent(value: number, suffix = ' maximum'): string {
+  percent(value: number | null, suffix = ' maximum'): string {
+    if (value == null) return 'Not specified';
     return `${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}%${suffix}`;
   }
 

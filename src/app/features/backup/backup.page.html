@@ -2,7 +2,7 @@
   <div><h1>Data File</h1><p>Working data is kept in this browser. Download a JSON backup for safekeeping.</p></div>
 </section>
 
-@if (message()) { <div class="notice success page-message">{{ message() }}</div> }
+@if (message() || store.importNotice()) { <div class="notice success page-message">{{ message() || store.importNotice() }}</div> }
 @if (error()) { <div class="notice danger page-message">{{ error() }}</div> }
 
 <section class="card current-file-card">
@@ -10,7 +10,8 @@
     <span class="file-kicker">CURRENT SESSION</span>
     <h2>{{ store.dataFileName() }}</h2>
     <p>All buyers, prices, quotations and settings are saved in this browser session.</p>
-    @if (store.lastSavedAt()) { <small>Last written: {{ store.lastSavedAt() }}</small> }
+    @if (store.lastSavedAt()) { <small>Browser saved · {{ store.lastSavedAt() }}</small> }
+    <p aria-live="polite">{{ store.diskStatus() }}</p>
   </div>
   <div class="file-card-actions">
     <button class="button primary" type="button" [disabled]="busy()" (click)="saveNow()">Save now</button>

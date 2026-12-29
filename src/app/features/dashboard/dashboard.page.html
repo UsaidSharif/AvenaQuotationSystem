@@ -1,49 +1,97 @@
+@let r = report();
 <section class="page-heading">
-  <div><h1>Quotation Dashboard</h1><p>Create quotations, monitor negotiations and keep supplier rates organized.</p></div>
-  <a class="button primary" routerLink="/quotes/new">＋ Create quotation</a>
+  <div><h1>Sales dashboard</h1><p>Quotation performance · USD · By quotation date</p></div>
+  <div class="actions">
+    <select #period aria-label="Quotation year" [value]="year()" (change)="setYear(period.value)">
+      <option value="">All years</option>
+      @for (y of years(); track y) { <option [value]="y">{{ y }}</option> }
+    </select>
+    <a class="button primary" routerLink="/quotes/new">＋ Create quotation</a>
+  </div>
 </section>
-
-<div class="grid four kpis">
-  <app-stat-card icon="▤" label="Saved quotations" [value]="store.quoteCount()" />
-  <app-stat-card icon="✓" label="Accepted quotations" [value]="accepted().length" />
-  <app-stat-card icon="↔" label="Under negotiation" [value]="negotiation()" />
-  <app-stat-card icon="%" label="Average gross margin" [value]="(averageMargin() | number:'1.1-1') + '%'" />
+@if (month()) {
+  <button class="button compact reset" (click)="month.set('')">{{ month() + '-01' | date:'MMMM yyyy' }} · Clear month ×</button>
+}
+<div class="metrics" aria-live="polite">
+  <section class="card metric"><span>Quoted value</span><strong>{{ r.quoted | currency:'USD' }}</strong><small>{{ r.issued }} issued · {{ r.drafts }} draft{{ r.drafts === 1 ? '' : 's' }} excluded</small></section>
+  <section class="card metric featured"><span>Accepted value</span><strong>{{ r.accepted | currency:'USD' }}</strong><small>{{ r.won }} accepted quotation{{ r.won === 1 ? '' : 's' }}</small></section>
+  <section class="card metric"><span>Estimated profit</span><strong [class.loss]="r.profit < 0">{{ r.profit | currency:'USD' }}</strong><small>{{ r.margin === null ? 'No accepted value' : (r.margin | number:'1.1-1') + '% margin on accepted value' }}</small></section>
+  <section class="card metric"><span>Open pipeline</span><strong>{{ r.pipeline | currency:'USD' }}</strong><small>{{ r.active }} active · {{ r.negotiating }} in negotiation</small></section>
 </div>
-
-<div class="grid two dashboard-grid">
-  <section class="card">
-    <div class="card-header"><div><h2>Recent quotations</h2><span class="muted">Latest saved work</span></div><a routerLink="/quotes">View all</a></div>
-    @if (recent().length) {
-      <div class="table-wrap"><table>
-        <thead><tr><th>Quote</th><th>Buyer</th><th>Value</th><th>Status</th></tr></thead>
-        <tbody>
-          @for (quote of recent(); track quote.id) {
-            <tr>
-              <td><a [routerLink]="['/quotes', quote.id, 'print']"><strong>{{ quote.quoteNumber }}</strong></a><br><small>{{ quote.input.quoteDate | date:'dd MMM yyyy' }}</small></td>
-              <td>{{ quote.snapshots.buyer.companyName }}<br><small>{{ quote.snapshots.product.variety }} {{ quote.snapshots.product.process }}</small></td>
-              <td>{{ quote.calculation.invoiceTotalUsd | currency:'USD':'symbol':'1.0-0' }}</td>
-              <td><span class="badge" [class.success]="quote.status === 'Accepted'" [class.warning]="quote.status === 'Under Negotiation'">{{ quote.status }}</span></td>
-            </tr>
-          }
-        </tbody>
-      </table></div>
-    } @else {
-      <div class="empty-state"><h3>No quotations yet</h3><p>Your saved quotations will appear here.</p><a class="button primary" routerLink="/quotes/new">Create the first quotation</a></div>
-    }
+<div class="context">
+  <details><summary>How totals are calculated</summary>
+    <p>Each quotation number counts once. The highest non-draft revision takes priority over drafts. Quoted value includes all non-draft statuses. Open pipeline includes sent and negotiating quotes through their expiry date.</p>
+    <p>Accepted value reflects the current status by quotation date. It does not confirm payment. Estimated profit uses the saved costs and commission on accepted quotations. Margin is total estimated profit divided by accepted value.</p>
+  </details>
+  <a routerLink="/backup" [class.loss]="store.diskWarning()">{{ store.diskStatus() }} →</a>
+</div>
+@if (!all().length) {
+  <section class="card empty-state">
+    <h2>Prepare your first quotation</h2>
+    <p>Check your company details, mill prices, packaging costs and freight rates before quoting.</p>
+    <div class="actions"><a class="button" routerLink="/settings">Company details</a><a class="button" routerLink="/master-data">Master data</a><a class="button" routerLink="/backup">Data file & backups</a></div>
   </section>
-
-  <section class="card quick-start">
-    <div class="card-header"><h2>Before your first quotation</h2></div>
-    <div class="card-body checklist">
-      <a routerLink="/settings"><span>1</span><div><strong>Complete company details</strong><small>Address, contact details and bank information.</small></div></a>
-      <a routerLink="/master-data"><span>2</span><div><strong>Update mill and packing prices</strong><small>Replace all zero demo rates with actual values.</small></div></a>
-      <a routerLink="/master-data"><span>3</span><div><strong>Enter current freight</strong><small>Use the exact destination port and rate validity.</small></div></a>
-      <a routerLink="/backup"><span>4</span><div><strong>Manage your data file</strong><small>The selected file reconnects automatically in this browser.</small></div></a>
+} @else {
+  <div class="overview">
+    <section class="card">
+      <header><h2>Monthly performance</h2><small>{{ year() || 'All years' }} · Select a month to filter</small></header>
+      @if (trend().months.length) {
+        <div class="chart">
+          <div class="chart-row key"><span>Month</span><span></span><span>Quoted</span><span>Accepted</span></div>
+          @for (m of trend().months; track m.month) {
+            <button class="chart-row" [attr.aria-pressed]="month() === m.month" (click)="month.set(month() === m.month ? '' : m.month)">
+              <span>{{ m.month + '-01' | date:'MMM yy' }}</span>
+              <span class="bars"><i [style.width.%]="100 * m.quoted / trend().peak"></i><i [style.width.%]="100 * m.accepted / trend().peak"></i></span>
+              <span>{{ m.quoted | currency:'USD' }}</span><span>{{ m.accepted | currency:'USD' }}</span>
+            </button>
+          }
+        </div>
+      } @else { <p class="blank">No issued quotations for this period.</p> }
+    </section>
+    <section class="card">
+      <header><h2>Buyer decisions</h2><small>Accepted and rejected only</small></header>
+      @if (r.decisions) {
+        <div class="decisions">
+          <strong>{{ r.won * 100 / r.decisions | number:'1.0-1' }}% accepted</strong>
+          <div class="meter"><i [style.width.%]="100 * r.won / r.decisions"></i></div>
+          <div><span>Accepted · {{ r.won }}</span><b>{{ r.won * 100 / r.decisions | number:'1.0-1' }}%</b></div>
+          <div><span>Rejected · {{ r.rejected }}</span><b>{{ r.rejected * 100 / r.decisions | number:'1.0-1' }}%</b></div>
+        </div>
+      } @else { <p class="blank">No buyer decisions recorded yet.</p> }
+    </section>
+  </div>
+  <section class="card queue">
+    <header><h2>Buyer follow-ups · {{ r.followups.length }}</h2>
+      <div class="actions"><span class="badge danger">{{ r.overdue }} overdue</span><span class="badge warning">{{ r.soon }} expiring within 7 days</span></div>
+    </header>
+    <div class="scroll">
+      @for (item of r.followups; track item.q.id) {
+        <a class="task" [routerLink]="['/quotes',item.q.id,'print']">
+          <div><b>{{ item.q.snapshots.buyer.companyName }}</b><small>{{ item.q.quoteNumber }} · Rev {{ item.q.document.revisionNo }} · {{ item.q.status }}</small></div>
+          <span>{{ item.q.calculation.invoiceTotalUsd | currency:'USD' }}</span>
+          <b [class.loss]="item.days < 0">{{ item.days < 0 ? (-item.days) + 'd overdue' : item.days === 0 ? 'Expires today' : 'Expires in ' + item.days + 'd' }}</b>
+        </a>
+      } @empty { <p class="blank">No sent or negotiating quotations for this period.</p> }
     </div>
   </section>
-</div>
-
-<div class="grid two totals">
-  <section class="card card-body"><div class="kpi-label">Total quoted value</div><div class="kpi-value">{{ totalValue() | currency:'USD':'symbol':'1.0-0' }}</div></section>
-  <section class="card card-body"><div class="kpi-label">Accepted value</div><div class="kpi-value">{{ acceptedValue() | currency:'USD':'symbol':'1.0-0' }}</div></section>
-</div>
+  <div class="grid two">
+    @for (group of rankings(); track group.title) {
+      <section class="card ranking">
+        <header><h2>{{ group.title }}</h2><small>By accepted value</small></header>
+        @for (row of group.rows; track row.id; let pos = $index) {
+          <div class="rank"><span>{{ pos + 1 }}</span><div><b>{{ row.name }}</b><small>{{ row.count }} accepted · {{ row.tonnes | number:'1.0-3' }} MT</small></div><b>{{ row.value | currency:'USD' }}</b></div>
+        } @empty { <p class="blank">No accepted quotations for this period.</p> }
+      </section>
+    }
+  </div>
+  <section class="card recent">
+    <header><h2>Recent quotations</h2><a routerLink="/quotes">All revisions →</a></header>
+    @for (q of filtered().slice(0,6); track q.id) {
+      <a class="task" [routerLink]="['/quotes',q.id,'print']">
+        <div><b>{{ q.quoteNumber }} · Rev {{ q.document.revisionNo }}</b><small>{{ q.input.quoteDate | date:'dd MMM yyyy' }} · {{ q.snapshots.buyer.companyName }}</small></div>
+        <span>{{ q.calculation.invoiceTotalUsd | currency:'USD' }}</span>
+        <b>{{ q.status }}</b>
+      </a>
+    }
+  </section>
+}

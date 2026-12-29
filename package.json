@@ -1,6 +1,6 @@
 {
   "name": "avena-quotation-pwa",
-  "version": "2.2.0",
+  "version": "2.6.0",
   "private": true,
   "scripts": {
     "ng": "ng",

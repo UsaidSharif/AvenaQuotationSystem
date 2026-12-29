@@ -1,5 +1,6 @@
 import { CurrencyPipe, DecimalPipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, HostListener, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
+import { compareSuppliers } from '../../core/services/supplier-comparison';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -152,8 +153,14 @@ export class QuoteWizardPage implements OnInit {
   ngOnInit(): void {
     this.applyDefaultValues();
     this.loadRequestedQuotation();
+    this.restoreDraft();
 
-    this.form.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.recalculate());
+    this.form.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      this.message.set('');
+      this.invalidField.set('');
+      this.recalculate();
+      this.rememberDraft();
+    });
     this.form.controls.productId.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(productId => {
       const matches = this.store.supplierPrices().filter(item => item.productId === productId);
       if (!matches.some(item => item.id === this.form.controls.supplierPriceId.value)) {
@@ -168,6 +175,25 @@ export class QuoteWizardPage implements OnInit {
     this.form.controls.tradeTerm.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.applyTradeTerm());
     this.form.controls.paymentMethod.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(method => this.applyPaymentMethod(method));
     this.recalculate();
+  }
+
+  readonly comparison = computed(() => {
+    if (!this.calculation()) return null;
+    const product = this.selectedProduct();
+    const supplier = this.selectedSupplier();
+    const packaging = this.selectedPackaging();
+    const logistics = this.selectedLogistics();
+    const agent = this.selectedAgent();
+    if (!product || !supplier || !packaging || !logistics || !agent) return null;
+    return compareSuppliers(this.calculator, this.buildInput(), {
+      product, supplier, packaging, logistics, agent, settings: this.store.settings(),
+    }, this.filteredSupplierPrices());
+  });
+
+  chooseSupplier(id: string): void {
+    const control = this.form.controls.supplierPriceId;
+    control.markAsDirty();
+    control.setValue(id);
   }
 
   filteredSupplierPrices(): SupplierPrice[] {
@@ -258,18 +284,71 @@ export class QuoteWizardPage implements OnInit {
     return this.existingQuoteNumber || this.store.nextQuoteNumber(this.form.controls.quoteDate.value, this.form.controls.tradeTerm.value);
   }
 
-  next(): void {
-    if (!this.validateCurrentStep()) return;
-    this.step.update(value => Math.min(this.steps.length - 1, value + 1));
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  readonly recovery = signal('');
+  readonly finalIssues = signal<string[]>([]);
+  private draftKey = '';
+
+  private restoreDraft(): void {
+    this.draftKey = 'avena:quote:' + this.store.sessionRevision + ':' + this.router.url;
+    try {
+      const saved = sessionStorage.getItem(this.draftKey);
+      if (!saved) return;
+      if (!confirm('Restore unsaved quotation edits from this tab? Cancel discards them.')) {
+        sessionStorage.removeItem(this.draftKey);
+        return;
+      }
+      this.form.setValue(JSON.parse(saved), { emitEvent: false });
+      this.form.markAsDirty();
+      this.recovery.set('Unsaved edits restored. Save to add them to your records.');
+    } catch { this.recovery.set('Draft recovery unavailable. Save before leaving.'); }
   }
 
-  previous(): void {
-    this.step.update(value => Math.max(0, value - 1));
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  private rememberDraft(): void {
+    if (!this.form.dirty) return;
+    try {
+      sessionStorage.setItem(this.draftKey, JSON.stringify(this.form.getRawValue()));
+      this.recovery.set('Unsaved edits recoverable after refresh in this tab.');
+    } catch { this.recovery.set('Draft recovery unavailable. Save before leaving.'); }
   }
 
-  goToStep(index: number): void { this.step.set(index); }
+  private discardDraft(): void {
+    try { sessionStorage.removeItem(this.draftKey); } catch { /* Storage disabled. */ }
+    this.form.markAsPristine();
+    this.recovery.set('');
+  }
+
+  canLeave(): boolean {
+    if (this.saving()) return false;
+    if (!this.form.dirty) return true;
+    if (!confirm('Discard unsaved quotation edits and leave?')) return false;
+    this.discardDraft();
+    return true;
+  }
+
+  @HostListener('window:beforeunload', ['$event'])
+  warnOnExit(event: BeforeUnloadEvent): void {
+    if (this.form.dirty) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+  }
+
+  next(): void { this.goToStep(Math.min(5, this.step() + 1)); }
+
+  previous(): void { this.goToStep(Math.max(0, this.step() - 1)); }
+
+  goToStep(index: number): void {
+    if (this.saving()) return;
+    this.message.set('');
+    if (index > this.step() && !this.validateThrough(index)) return;
+    if (index === 5) {
+      const record = this.buildRecord();
+      if (!record) return;
+      this.finalIssues.set(this.validator.errors(record).map(issue => issue.message));
+    }
+    this.step.set(index);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
 
   recalculate(): void {
     const product = this.selectedProduct();
@@ -301,6 +380,7 @@ export class QuoteWizardPage implements OnInit {
   }
 
   resetDocumentControls(): void {
+    this.form.markAsDirty();
     const currentRevision = this.form.controls.revisionNo.value;
     const currentDocumentStatus = this.form.controls.documentStatus.value;
     const currentBuyerRfqRef = this.form.controls.buyerRfqRef.value;
@@ -342,20 +422,17 @@ export class QuoteWizardPage implements OnInit {
     });
   }
 
-  async save(): Promise<void> {
-    this.form.markAllAsTouched();
-    if (this.form.invalid || !this.calculation()) {
-      this.message.set('Complete all required fields before saving.');
-      this.step.set(0);
-      return;
-    }
+  private buildRecord(): QuotationRecord | null {
     const buyer = this.store.buyers().find(item => item.id === this.form.controls.buyerId.value);
     const product = this.selectedProduct();
     const supplier = this.selectedSupplier();
     const packaging = this.selectedPackaging();
     const logistics = this.selectedLogistics();
     const agent = this.selectedAgent();
-    if (!buyer || !product || !supplier || !packaging || !logistics || !agent) return;
+    if (!buyer || !product || !supplier || !packaging || !logistics || !agent || !this.calculation()) {
+      this.message.set('Check the selected buyer, product, packaging, freight and commission before saving.');
+      return null;
+    }
 
     const timestamp = nowIso();
     const input = this.buildInput();
@@ -380,7 +457,14 @@ export class QuoteWizardPage implements OnInit {
       notes: this.form.controls.notes.value,
     };
 
-    if (document.documentStatus === 'Final') {
+    return record;
+  }
+
+  async save(): Promise<void> {
+    if (this.saving() || !this.validateThrough(5)) return;
+    const record = this.buildRecord();
+    if (!record) return;
+    if (record.document.documentStatus === 'Final') {
       const errors = this.validator.errors(record);
       if (errors.length) {
         this.message.set(`Final quotation cannot be saved yet: ${errors[0].message}${errors.length > 1 ? ` (+${errors.length - 1} more checks)` : ''}`);
@@ -389,9 +473,12 @@ export class QuoteWizardPage implements OnInit {
       }
     }
 
+    if (record.document.documentStatus === 'Final' && !confirm('Lock ' + record.quoteNumber + ' revision ' + record.document.revisionNo + ' as Final? Later changes require a new revision.')) return;
     this.saving.set(true);
     try {
       await this.store.saveQuotation(record);
+      this.discardDraft();
+      this.saving.set(false);
       await this.router.navigate(['/quotes', record.id, 'print']);
     } catch (error: unknown) {
       this.message.set(error instanceof Error ? error.message : 'The quotation could not be saved.');
@@ -492,7 +579,7 @@ export class QuoteWizardPage implements OnInit {
       minimumProfitPercent: raw.minimumProfitPercent, targetProfitPercent: raw.targetProfitPercent,
       premiumProfitPercent: raw.premiumProfitPercent, contingencyPercent: raw.contingencyPercent,
       bankCostPercent: raw.bankCostPercent, priceRoundingUsdPerMt: raw.priceRoundingUsdPerMt,
-      buyerTargetUsdPerMt: raw.buyerTargetUsdPerMt,
+      buyerTargetUsdPerMt: raw.buyerTargetUsdPerMt ?? 0,
     };
   }
 
@@ -506,7 +593,7 @@ export class QuoteWizardPage implements OnInit {
       partialShipment: raw.partialShipment, transshipment: raw.transshipment,
       vesselService: raw.vesselService, containerStuffing: raw.containerStuffing,
       stuffingDate: raw.stuffingDate, sealNumber: raw.sealNumber,
-      verifiedGrossMassKg: raw.verifiedGrossMassKg, etd: raw.etd, eta: raw.eta,
+      verifiedGrossMassKg: raw.verifiedGrossMassKg ?? 0, etd: raw.etd, eta: raw.eta,
       shipmentCommencement: raw.shipmentCommencement, latestShipmentDateText: raw.latestShipmentDateText,
       lcExpiryPlace: raw.lcExpiryPlace, presentationPeriod: raw.presentationPeriod,
       lcConfirmation: raw.lcConfirmation, confirmationCharges: raw.confirmationCharges,
@@ -582,31 +669,64 @@ export class QuoteWizardPage implements OnInit {
     return deriveDocumentNumber(this.previewQuoteNumber(), type);
   }
 
-  private validateCurrentStep(): boolean {
-    const controlsByStep = [
-      ['quoteDate','validityDays','buyerId','tradeTerm','scenario','quoteCurrency','paymentMethod','paymentTerms','advancePercent','balancePercent','paymentTenorDays','paymentTrigger','shipmentDays'],
+  private validateThrough(end: number): boolean {
+    const f = this.form.controls;
+    const groups = [
+      ['revisionNo','documentStatus','quoteDate','validityDays','buyerId','tradeTerm','scenario','quoteCurrency','paymentMethod','paymentTerms','advancePercent','balancePercent','paymentTenorDays','paymentTrigger','shipmentDays'],
       ['productId','supplierPriceId','packagingId'],
-      ['logisticsId','containerType','containers','netMtPerContainer'],
-      ['agentId','spotExchangeRate','fxBufferPercent','profitMethod','minimumProfitPercent','targetProfitPercent','premiumProfitPercent','contingencyPercent','bankCostPercent','priceRoundingUsdPerMt'],
-      ['revisionNo','documentStatus','quantityTolerancePercent'],
-    ] as const;
-    const names = controlsByStep[this.step()] ?? [];
-    let valid = true;
-    let validationMessage = '';
-    for (const name of names) {
-      const control = this.form.controls[name];
-      control.markAsTouched();
-      if (control.invalid) valid = false;
-    }
-    if (this.step() === 0) {
-      const paymentTotal = this.form.controls.advancePercent.value + this.form.controls.balancePercent.value;
-      if (Math.abs(paymentTotal - 100) > 0.001) {
-        valid = false;
-        validationMessage = 'Advance and balance percentages must total 100%.';
+      ['logisticsId','incotermNamedPlace','containerType','containers','netMtPerContainer'],
+      ['agentId','spotExchangeRate','fxBufferPercent','profitMethod','minimumProfitPercent','targetProfitPercent','premiumProfitPercent','contingencyPercent','bankCostPercent','priceRoundingUsdPerMt','paymentFinancingAnnualPercent','paymentBankChargesUsd','paymentRiskBufferPercent','buyerTargetUsdPerMt'],
+    ];
+    groups.push(Object.keys(f).filter(name => !groups.flat().includes(name)));
+    for (let i = 0; i < end; i++) {
+      for (const name of groups[i]) {
+        const control = this.form.get(name)!;
+        control.markAsTouched();
+        if (control.invalid || (control.hasValidator(Validators.required) && typeof control.value === 'string' && !control.value.trim())) {
+          const label = name.replace(/([A-Z])/g, ' $1').toLowerCase().replace(/ id$/, '');
+          const rule = control.errors?.['min'] ? 'Minimum is ' + control.errors['min'].min
+            : control.errors?.['max'] ? 'Maximum is ' + control.errors['max'].max : 'A value is required';
+          return this.problem(i, name, 'Check ' + label + '. ' + rule + '.');
+        }
       }
+      if (i === 0) {
+        if (!this.store.buyers().some(b => b.id === f.buyerId.value)) return this.problem(i, 'buyerId', 'Select an available buyer.');
+        if (Math.abs(f.advancePercent.value + f.balancePercent.value - 100) > 0.001)
+          return this.problem(i, 'advancePercent', 'Advance and balance percentages must total 100%.');
+        if (f.paymentMethod.value === 'advance-tt' && f.advancePercent.value !== 100)
+          return this.problem(i, 'advancePercent', '100% Advance TT requires 100% advance. Choose TT for split payments.');
+        if (['usance-lc','da','open-account'].includes(f.paymentMethod.value) && f.paymentTenorDays.value <= 0)
+          return this.problem(i, 'paymentTenorDays', 'Enter a positive payment tenor for credit terms.');
+        if (this.store.hasRevision(this.previewQuoteNumber(), f.revisionNo.value, this.existingId))
+          return this.problem(i, 'revisionNo', 'This quotation number and revision already exist. Choose another revision.');
+      }
+      if (i === 1) {
+        if (!this.selectedProduct()) return this.problem(i, 'productId', 'Select an available product.');
+        if (this.selectedSupplier()?.productId !== f.productId.value) return this.problem(i, 'supplierPriceId', 'Choose a supplier price for this product.');
+        if (!this.selectedPackaging()) return this.problem(i, 'packagingId', 'Choose available packaging.');
+      }
+      if (i === 2) {
+        if (!this.selectedLogistics()) return this.problem(i, 'logisticsId', 'Select an available freight rate.');
+        if (!Number.isInteger(f.containers.value)) return this.problem(i, 'containers', 'Use a whole number of containers or lots.');
+      }
+      if (i === 3 && !this.selectedAgent()) return this.problem(i, 'agentId', 'Choose an available commission option.');
+      if (i === 4 && f.etd.value && f.eta.value && f.eta.value < f.etd.value)
+        return this.problem(i, 'eta', 'Arrival cannot be earlier than departure.');
     }
-    if (!valid) this.message.set(validationMessage || 'Please complete the highlighted fields.');
-    else this.message.set('');
-    return valid;
+    return true;
   }
+
+  private problem(index: number, field: string, message: string): false {
+    this.step.set(index);
+    this.message.set(message);
+    this.invalidField.set(field);
+    requestAnimationFrame(() => {
+      const element = document.querySelector<HTMLElement>('[formControlName="' + field + '"]');
+      element?.focus({ preventScroll: true });
+      element?.scrollIntoView({ block: 'center' });
+    });
+    return false;
+  }
+
+  readonly invalidField = signal('');
 }

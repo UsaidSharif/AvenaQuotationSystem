@@ -2,3 +2,35 @@
 
 .document-controls{display:grid;gap:18px}.document-controls h3{margin:4px 0 -4px;color:#123b35;border-bottom:1px solid #d7e1de;padding-bottom:8px}.document-controls .terms-help{margin:-8px 0 0}.document-controls textarea{line-height:1.45}.detailed-summary{grid-template-columns:repeat(5,minmax(0,1fr))}@media(max-width:1100px){.detailed-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:650px){.wizard-steps{position:sticky;top:68px;z-index:5;background:#f4f7f5;padding:6px 0;margin:0 -14px 14px;padding-left:14px}.wizard-actions{position:sticky;bottom:0;background:rgba(255,255,255,.97);z-index:4;box-shadow:0 -5px 18px rgba(25,55,47,.08);padding:12px 14px}.wizard-actions .button{min-height:42px}.live-summary{margin-bottom:0}}
 .cost-basis{margin:0 0 14px;padding:12px 14px;border:1px solid #dce5e2;border-radius:10px;background:#f7faf9;color:#40504b;font-size:.82rem}.cost-basis strong{color:#123b35}.cost-basis ul{margin:7px 0 0;padding-left:19px}.cost-basis li{margin:3px 0}
+.field-error { color: #ab2626; font-weight: 600; }
+[aria-invalid="true"] { border-color: #ab2626; outline: 2px solid #ab262633; }
+.sourcing {
+  border-top: 1px solid #dce5e2;
+  padding: 20px;
+  display: grid;
+  gap: 12px;
+  color: #123b35;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  h3, p { margin: 0; }
+  h3 { font-size: 1.04rem; }
+  > h3 { margin-top: 12px; }
+  small, p { color: #526761; line-height: 1.5; font-size: .83rem; display: block; }
+  .loss { color: #a62b21; }
+}
+.sourcing-heading, .limit, .mill header {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 12px;
+  > div:first-child { flex: 1 1 160px; }
+}
+.sourcing-heading .field { flex: 0 1 190px; min-width: 0; }
+.limit { background: #eaf5ee; border-radius: 10px; padding: 16px; }
+.ceiling { display: block; font-size: 1.58rem; }
+.mill {
+  border-radius: 10px; border: 1px solid #dce5e2; padding: 14px;
+  display: grid; gap: 12px;
+  &.chosen { background: #f5faf8; border-color: #468273; }
+  .rate-flag { font-size: .78rem; color: #814c00; background: #fff2d6; padding: 4px 8px; border-radius: 6px; }
+}
+.mill-values { display: grid; grid-template-columns: repeat(auto-fit,minmax(115px,1fr)); gap: 12px; font-weight: 700; }
+.mill-values small { font-weight: 400; font-size: .76rem; }
+@media(max-width:650px) { .sourcing { padding: 12px; } .sourcing-heading .field { flex-basis: 100%; } }

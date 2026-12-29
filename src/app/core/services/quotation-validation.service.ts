@@ -183,7 +183,7 @@ export class QuotationValidationService {
     }
 
     for (const warning of calc.warnings ?? []) {
-      const level: ValidationLevel = /FCA, confirm the exact named place|CNF is commercial shorthand/i.test(warning) ? 'warning' : 'error';
+      const level: ValidationLevel = /FCA, confirm the exact named place|CNF is commercial shorthand|Gross cargo exceeds the planning payload|Outer-pack volume exceeds the usable container volume/i.test(warning) ? 'warning' : 'error';
       add(`calc-${this.slug(warning)}`, level, warning);
     }
 

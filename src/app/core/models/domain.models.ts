@@ -75,12 +75,12 @@ export interface Product extends BaseRecord {
   variety: string;
   process: string;
   brokenPercent: number;
-  aglMm: number;
+  aglMm: number | null;
   moistureMaxPercent: number;
   yellowGrainsMaxPercent: number;
   damagedDiscolouredMaxPercent: number;
   paddyGrainsPercent: number;
-  chalkyGrainsMaxPercent: number;
+  chalkyGrainsMaxPercent: number | null;
   foreignMatterPercent: number;
   otherVarietiesAdmixtureMaxPercent: number;
   sortexStatus: string;

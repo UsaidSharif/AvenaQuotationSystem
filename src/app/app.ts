@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, HostListener, inject, signal } from '@angular/core';
-import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { NavigationStart, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AppStoreService } from './core/services/app-store.service';
 import { PwaUpdateService } from './core/services/pwa-update.service';
 
@@ -20,11 +21,22 @@ export class App {
   readonly fileError = signal('');
 
   constructor() {
+    inject(Router).events.pipe(takeUntilDestroyed()).subscribe(event => {
+      if (event instanceof NavigationStart) {
+        this.fileMessage.set('');
+        this.fileError.set('');
+        this.store.importNotice.set('');
+      }
+    });
     void this.store.initialize();
   }
 
   toggleMenu(): void { this.menuOpen.update(value => !value); }
   closeMenu(): void { this.menuOpen.set(false); }
+
+  resumeSession(): Promise<void> {
+    return this.runFileAction(() => this.store.resumeSession(), 'Saved session resumed.');
+  }
 
   async openDataFile(): Promise<void> {
     await this.runFileAction(

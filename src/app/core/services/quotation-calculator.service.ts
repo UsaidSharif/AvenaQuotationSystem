@@ -175,6 +175,8 @@ export class QuotationCalculatorService {
     const weightUtilizationPercent = container.payloadKg > 0 ? grossCargoPerContainerKg / container.payloadKg * 100 : 0;
     const volumeUtilizationPercent = container.usableVolumeCbm > 0 ? cargoVolumePerContainerCbm / container.usableVolumeCbm * 100 : 0;
     const withinLimits = isLcl || (weightUtilizationPercent <= 100 && volumeUtilizationPercent <= 100);
+    if (weightUtilizationPercent > 100) warnings.push('Gross cargo exceeds the planning payload.');
+    if (volumeUtilizationPercent > 100) warnings.push('Outer-pack volume exceeds the usable container volume.');
 
     const calculatedFxRate = input.spotExchangeRate * (1 - input.fxBufferPercent / 100);
     const quotationFxRate = Number.isFinite(calculatedFxRate) && calculatedFxRate > 0 ? calculatedFxRate : 0;

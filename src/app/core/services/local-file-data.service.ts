@@ -28,6 +28,10 @@ type FileSystemWindow = Window & {
 };
 
 type SessionRecord = {
+  revision?: number;
+  closed?: boolean;
+  handle?: NativeFileHandle;
+  diskSavedAt?: string;
   fileName: string;
   lastSavedAt: string;
   bundle: BackupBundle;
@@ -44,138 +48,127 @@ export class LocalFileDataService {
   private readonly dbName = 'avena-quotation';
   private readonly storeName = 'session';
   private readonly sessionKey = 'current';
-  private readonly handleDbName = 'avena-file-access';
-  private readonly handleStoreName = 'handles';
-  private readonly handleKey = 'current-data-file';
-
   private readonly active = signal(false);
-  private fileHandle: NativeFileHandle | null = null;
-
   readonly fileName = signal('');
-  readonly rememberedFileName = signal('');
   readonly lastSavedAt = signal('');
-  readonly pendingOpenFileName = signal('');
   readonly connected = computed(() => this.active());
-  readonly supported = signal(true);
   readonly fileApiSupported = signal(this.detectFileApiSupport());
 
-  async restoreDataFile(_requestPermission = false): Promise<BackupBundle | null> {
+  private revision = 0;
+  get sessionRevision(): number { return this.revision; }
+  private current: SessionRecord | null = null;
+  private busy = false;
+  readonly closedName = signal('');
+  readonly diskStatus = signal('No disk file linked');
+  readonly diskWarning = signal(false);
+  readonly conflict = signal(false);
+
+  async restoreDataFile(): Promise<BackupBundle | null> {
     const session = await this.readSession();
-    if (!session?.bundle) {
-      // Keep remembered name from an old FS handle if present (for UI hints only).
-      const handle = await this.readStoredHandle();
-      if (handle) this.rememberedFileName.set(handle.name);
+    this.revision = session?.revision ?? 0;
+    this.current = session;
+    if (!session) return null;
+    if (session.closed) {
+      this.closedName.set(session.fileName);
       return null;
     }
-
-    this.active.set(true);
-    this.fileName.set(session.fileName || 'avena-data.json');
-    this.rememberedFileName.set(session.fileName || 'avena-data.json');
-    this.lastSavedAt.set(session.lastSavedAt || session.bundle.exportedAt || '');
-
-    // Best-effort restore of a linked disk handle (not required to use the app).
-    const handle = await this.readStoredHandle();
-    if (handle) {
-      this.fileHandle = handle;
-      this.rememberedFileName.set(handle.name);
-    }
-
     return session.bundle;
   }
 
-  /** One-click open: pick JSON → load into IndexedDB session → app is connected. */
-  async openDataFile(): Promise<BackupBundle> {
-    const file = await this.pickJsonFileWithInput();
-    const bundle = this.parseBundle(await file.text());
-    const name = file.name || 'avena-data.json';
-    await this.activateSession(bundle, name);
-    return bundle;
+  closedBundle(): BackupBundle {
+    if (!this.current?.closed) throw new Error('No closed session available.');
+    return this.current.bundle;
   }
 
-  /** Create a new working session in IndexedDB; optionally offer a disk save. */
-  async createDataFile(bundle: BackupBundle): Promise<void> {
-    await this.activateSession(bundle, 'avena-data.json');
+  showSession(): void {
+    const session = this.current!;
+    this.active.set(!session.closed);
+    this.closedName.set(session.closed ? session.fileName : '');
+    this.fileName.set(session.fileName);
+    this.lastSavedAt.set(session.lastSavedAt);
+    this.diskWarning.set(!!session.handle && !session.diskSavedAt);
+    this.diskStatus.set(!session.handle ? 'No disk file linked' : session.diskSavedAt
+      ? 'Disk saved · ' + new Date(session.diskSavedAt).toLocaleString()
+      : 'Disk copy unconfirmed. Retry with Save now or download a backup.');
+  }
 
-    if (!this.fileApiSupported()) return;
+  async openDataFile(prepare: (bundle: BackupBundle) => BackupBundle): Promise<void> {
+    const file = await this.pickJsonFileWithInput();
+    const bundle = prepare(this.parseBundle(await file.text()));
+    await this.createDataFile(bundle, file.name);
+  }
 
-    try {
-      const handle = await this.fileApi().showSaveFilePicker({
-        suggestedName: 'avena-data.json',
-        excludeAcceptAllOption: false,
-        types: [this.jsonFileType()],
-      });
-      await this.writeToHandle(handle, bundle);
-      this.fileHandle = handle;
-      this.fileName.set(handle.name);
-      this.rememberedFileName.set(handle.name);
-      await this.storeHandle(handle);
-    } catch (error: unknown) {
-      // Session is already active in IndexedDB; ignoring save-picker cancel/block is OK.
-      if (!this.isUserCancellation(error) && !this.isNotAllowed(error)) {
-        throw this.toFriendlyFileError(error, 'create');
-      }
+  async createDataFile(bundle: BackupBundle, fileName = 'avena-data.json'): Promise<void> {
+    if (this.current && !confirm('Replace the working session? Save a backup first if you need the previous data. Unsaved form edits will be lost.')) {
+      throw new DOMException('Cancelled', 'AbortError');
     }
+    await this.exclusive(async () => {
+      await this.commit({ fileName, bundle, lastSavedAt: new Date().toISOString() });
+    });
+  }
+
+  async setClosed(closed: boolean): Promise<void> {
+    await this.exclusive(async () => {
+      if (!this.current) throw new Error('No saved session available.');
+      await this.commit({ ...this.current, closed });
+    });
   }
 
   async writeCurrent(bundle: BackupBundle): Promise<void> {
-    if (!this.active()) throw new Error('Open or create an Avena data file first.');
-
-    const payload: BackupBundle = { ...bundle, exportedAt: new Date().toISOString() };
-    await this.writeSession({
-      fileName: this.fileName() || 'avena-data.json',
-      lastSavedAt: payload.exportedAt,
-      bundle: payload,
+    await this.exclusive(async () => {
+      if (!this.current || !this.active()) throw new Error('Open an Avena session first.');
+      const exportedAt = new Date().toISOString();
+      const next = { ...this.current, bundle: { ...bundle, exportedAt }, lastSavedAt: exportedAt, diskSavedAt: undefined };
+      await this.commit(next);
+      if (next.handle) await this.mirror(next.handle);
     });
-    this.lastSavedAt.set(payload.exportedAt);
+  }
 
-    // Best-effort mirror to a linked disk file.
-    const handle = this.fileHandle;
-    if (!handle) return;
+  private async mirror(handle: NativeFileHandle): Promise<void> {
+    this.diskStatus.set('Updating disk copy…');
+    this.diskWarning.set(false);
     try {
-      const allowed = await this.ensureReadWrite(handle);
-      if (!allowed) return;
-      await this.writeToHandle(handle, payload, false);
+      if (!navigator.locks || !await this.ensureReadWrite(handle)) throw new Error('Disk permission unavailable.');
+      await this.writeToHandle(handle, this.current!.bundle);
+      await this.commit({ ...this.current!, diskSavedAt: new Date().toISOString() });
     } catch {
-      // Keep IndexedDB as source of truth if the disk mirror fails.
+      this.diskWarning.set(true);
+      this.diskStatus.set('Browser saved. Disk copy unconfirmed. Retry with Save now or download a backup.');
     }
   }
 
-  /** Download the current (or provided) bundle as a JSON file. Always works. */
   async downloadBackup(bundle: BackupBundle, suggestedName = 'avena-data.json'): Promise<void> {
-    const payload: BackupBundle = { ...bundle, exportedAt: new Date().toISOString() };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
     anchor.download = suggestedName;
     anchor.click();
     URL.revokeObjectURL(url);
-    this.lastSavedAt.set(payload.exportedAt);
   }
 
-  /** Optional: link a disk file for mirroring (fresh user click required). */
-  async linkDiskFile(bundle: BackupBundle): Promise<void> {
+  async linkDiskFile(): Promise<void> {
     this.requireFileApi();
-    try {
+    if (!navigator.locks) throw new Error('Disk linking requires browser locking support. Use Download backup.');
+    await this.exclusive(async () => {
+      if (!this.current || !this.active()) throw new Error('Open an Avena session first.');
       const handle = await this.fileApi().showSaveFilePicker({
-        suggestedName: this.fileName() || 'avena-data.json',
-        excludeAcceptAllOption: false,
-        types: [this.jsonFileType()],
+        suggestedName: this.fileName(), types: [this.jsonFileType()],
       });
-      await this.writeToHandle(handle, bundle);
-      this.fileHandle = handle;
-      this.fileName.set(handle.name);
-      this.rememberedFileName.set(handle.name);
-      await this.storeHandle(handle);
-      await this.writeSession({
-        fileName: handle.name,
-        lastSavedAt: this.lastSavedAt(),
-        bundle: { ...bundle, exportedAt: this.lastSavedAt() || new Date().toISOString() },
-      });
-    } catch (error: unknown) {
-      if (this.isUserCancellation(error)) throw error;
-      throw this.toFriendlyFileError(error, 'open');
-    }
+      await this.commit({ ...this.current, handle, fileName: handle.name, diskSavedAt: undefined });
+      await this.mirror(handle);
+      if (this.diskWarning()) throw new Error(this.diskStatus());
+    });
+  }
+
+  // Keep the disk write inside the same cross-tab lock as the browser update.
+  private async exclusive(action: () => Promise<void>): Promise<void> {
+    if (this.busy) throw new Error('Another save is in progress. Please retry.');
+    this.busy = true;
+    try {
+      if (navigator.locks) await navigator.locks.request('avena-session-write', action);
+      else await action();
+    } finally { this.busy = false; }
   }
 
   async saveTextFile(contents: string, suggestedName: string, mimeType: string, extension: string): Promise<void> {
@@ -208,34 +201,8 @@ export class LocalFileDataService {
     URL.revokeObjectURL(url);
   }
 
-  disconnect(): void {
-    this.active.set(false);
-    this.fileHandle = null;
-    this.fileName.set('');
-    this.rememberedFileName.set('');
-    this.lastSavedAt.set('');
-    this.pendingOpenFileName.set('');
-    void this.deleteSession();
-    void this.deleteStoredHandle();
-  }
-
-  // Compatibility shims used by older UI wiring.
-  clearPendingOpen(): void {
-    this.pendingOpenFileName.set('');
-  }
-
   isUserCancellation(error: unknown): boolean {
     return error instanceof DOMException && error.name === 'AbortError';
-  }
-
-  private async activateSession(bundle: BackupBundle, fileName: string): Promise<void> {
-    const exportedAt = bundle.exportedAt || new Date().toISOString();
-    await this.writeSession({ fileName, lastSavedAt: exportedAt, bundle });
-    this.active.set(true);
-    this.fileName.set(fileName);
-    this.rememberedFileName.set(fileName);
-    this.lastSavedAt.set(exportedAt);
-    this.pendingOpenFileName.set('');
   }
 
   private pickJsonFileWithInput(): Promise<File> {
@@ -284,12 +251,11 @@ export class LocalFileDataService {
     }
   }
 
-  private async writeToHandle(handle: NativeFileHandle, bundle: BackupBundle, updateTimestamp = true): Promise<void> {
+  private async writeToHandle(handle: NativeFileHandle, bundle: BackupBundle): Promise<void> {
     const writable = await handle.createWritable();
     const payload: BackupBundle = { ...bundle, exportedAt: new Date().toISOString() };
     await writable.write(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
     await writable.close();
-    if (updateTimestamp) this.lastSavedAt.set(payload.exportedAt);
   }
 
   private parseBundle(text: string): BackupBundle {
@@ -324,24 +290,6 @@ export class LocalFileDataService {
     return value as BackupBundle;
   }
 
-  private toFriendlyFileError(error: unknown, action: 'open' | 'create' | 'save' | 'reconnect'): Error {
-    if (error instanceof Error && !(error instanceof DOMException) && !this.isNotAllowed(error)) {
-      return error;
-    }
-    if (this.isNotAllowed(error)) {
-      return new Error(
-        action === 'create'
-          ? 'Chrome blocked the save dialog. Your new data is still saved in this browser — use Download backup anytime.'
-          : 'Chrome blocked disk file access. Your data is saved in this browser — use Download backup for a JSON copy.',
-      );
-    }
-    return error instanceof Error ? error : new Error('Unable to access the Avena data file.');
-  }
-
-  private isNotAllowed(error: unknown): boolean {
-    return error instanceof DOMException && error.name === 'NotAllowedError';
-  }
-
   private openDb(name: string, store: string): Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
       const request = indexedDB.open(name, 1);
@@ -365,80 +313,34 @@ export class LocalFileDataService {
     });
   }
 
-  private async writeSession(record: SessionRecord): Promise<void> {
+  // Compare and update in one transaction, including on browsers without Web Locks.
+  private async commit(record: SessionRecord): Promise<void> {
     const db = await this.openDb(this.dbName, this.storeName);
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(this.storeName, 'readwrite');
-      tx.objectStore(this.storeName).put(record, this.sessionKey);
-      tx.oncomplete = () => { db.close(); resolve(); };
-      tx.onerror = () => reject(tx.error);
-    });
-  }
-
-  private async deleteSession(): Promise<void> {
+    const next = { ...record, bundle: structuredClone(record.bundle), revision: this.revision + 1 };
     try {
-      const db = await this.openDb(this.dbName, this.storeName);
-      await new Promise<void>(resolve => {
+      await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(this.storeName, 'readwrite');
-        tx.objectStore(this.storeName).delete(this.sessionKey);
-        tx.oncomplete = () => { db.close(); resolve(); };
-        tx.onerror = () => resolve();
-      });
-    } catch {
-      // ignore
-    }
-  }
-
-  private readStoredHandle(): Promise<NativeFileHandle | null> {
-    return new Promise(resolve => {
-      const request = indexedDB.open(this.handleDbName, 1);
-      request.onupgradeneeded = () => request.result.createObjectStore(this.handleStoreName);
-      request.onsuccess = () => {
-        const db = request.result;
-        const tx = db.transaction(this.handleStoreName, 'readonly');
-        const getRequest = tx.objectStore(this.handleStoreName).get(this.handleKey);
-        getRequest.onsuccess = () => {
-          resolve((getRequest.result as NativeFileHandle | undefined) ?? null);
-          db.close();
+        const store = tx.objectStore(this.storeName);
+        const read = store.get(this.sessionKey);
+        read.onsuccess = () => {
+          const saved = read.result as SessionRecord | undefined;
+          if ((saved?.revision ?? 0) !== this.revision || !!saved !== !!this.current) {
+            this.conflict.set(true);
+            tx.abort();
+            return;
+          }
+          try { store.put(next, this.sessionKey); }
+          catch (error) { tx.abort(); reject(error); }
         };
-        getRequest.onerror = () => { resolve(null); db.close(); };
-      };
-      request.onerror = () => resolve(null);
-    });
-  }
-
-  private storeHandle(handle: NativeFileHandle): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const request = indexedDB.open(this.handleDbName, 1);
-      request.onupgradeneeded = () => request.result.createObjectStore(this.handleStoreName);
-      request.onsuccess = () => {
-        const db = request.result;
-        const tx = db.transaction(this.handleStoreName, 'readwrite');
-        tx.objectStore(this.handleStoreName).put(handle, this.handleKey);
-        tx.oncomplete = () => { db.close(); resolve(); };
-        tx.onerror = () => reject(tx.error);
-      };
-      request.onerror = () => reject(request.error);
-    });
-  }
-
-  private deleteStoredHandle(): Promise<void> {
-    return new Promise(resolve => {
-      const request = indexedDB.open(this.handleDbName, 1);
-      request.onsuccess = () => {
-        const db = request.result;
-        if (!db.objectStoreNames.contains(this.handleStoreName)) {
-          db.close();
-          resolve();
-          return;
-        }
-        const tx = db.transaction(this.handleStoreName, 'readwrite');
-        tx.objectStore(this.handleStoreName).delete(this.handleKey);
-        tx.oncomplete = () => { db.close(); resolve(); };
-        tx.onerror = () => resolve();
-      };
-      request.onerror = () => resolve();
-    });
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(this.conflict()
+          ? new Error('Another tab changed this session. Reload before saving.')
+          : tx.error ?? new Error('Browser save failed.'));
+      });
+      this.current = next;
+      this.revision = next.revision;
+      this.showSession();
+    } finally { db.close(); }
   }
 
   private detectFileApiSupport(): boolean {

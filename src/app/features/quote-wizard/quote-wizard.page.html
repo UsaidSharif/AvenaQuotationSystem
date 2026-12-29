@@ -11,30 +11,31 @@
   }
 </div>
 
-@if (message()) { <div class="notice danger message">{{ message() }}</div> }
+@if (recovery()) { <p class="muted">{{ recovery() }}</p> }
+@if (message()) { <div class="notice danger message" role="alert">{{ message() }}</div> }
 @if (revisionSourceId) { <div class="notice warning message"><strong>Revision mode:</strong> Revision {{ revisionSourceNo }} is Final and locked. You are creating Revision {{ form.controls.revisionNo.value }} with the same quotation number. The earlier revision will remain unchanged.</div> }
 
-<form [formGroup]="form" class="wizard-layout">
+<form [attr.inert]="saving() ? true : null" [formGroup]="form" class="wizard-layout">
   <div class="card form-card">
     @if (step() === 0) {
       <div class="card-header"><div><h2>Buyer and commercial terms</h2><span class="muted">Quotation control, buyer, Incoterm and payment basis.</span></div></div>
       <div class="card-body form-grid">
         <div class="field"><label>Quotation No.</label><input class="readonly" readonly [value]="previewQuoteNumber()"></div>
-        <div class="field"><label>Revision No. *</label><input formControlName="revisionNo" maxlength="3" [readonly]="!!revisionSourceId" [class.readonly]="!!revisionSourceId"><small>@if (revisionSourceId) { Automatically assigned for this revision. }</small></div>
-        <div class="field"><label>Quotation date *</label><input type="date" formControlName="quoteDate"></div>
-        <div class="field"><label>Validity in days *</label><input type="number" min="1" formControlName="validityDays"></div>
-        <div class="field"><label>Buyer RFQ Ref.</label><input formControlName="buyerRfqRef" placeholder="N/A"></div>
-        <div class="field"><label>Document status *</label><select formControlName="documentStatus"><option value="Draft">Draft</option><option value="Final">Final</option></select></div>
-        <div class="field full"><label>Buyer *</label><select formControlName="buyerId"><option value="">Select buyer</option>@for (buyer of store.buyers(); track buyer.id) {<option [value]="buyer.id">{{ buyer.companyName }} — {{ buyer.country }}</option>}</select><small>Buyers can be added in Master Data.</small></div>
-        <div class="field"><label>Trade term *</label><select formControlName="tradeTerm"><option value="LOCAL">Local delivery</option><option value="EXW">EXW</option><option value="FCA">FCA</option><option value="FOB">FOB</option><option value="CFR">CFR</option><option value="CNF">CNF (CFR cost basis)</option><option value="CIF">CIF</option><option value="DAP">DAP</option><option value="DDP">DDP</option></select></div>
-        <div class="field"><label>Quotation currency *</label><select formControlName="quoteCurrency"><option value="USD">USD</option><option value="PKR">PKR</option></select></div>
-        <div class="field"><label>Price scenario *</label><select formControlName="scenario"><option value="Minimum">Minimum</option><option value="Target">Target</option><option value="Premium">Premium</option></select></div>
-        <div class="field"><label>Shipment period (days) *</label><input type="number" min="1" formControlName="shipmentDays"></div>
-        <div class="field full"><label>Payment method *</label><select formControlName="paymentMethod">@for (option of paymentMethods; track option.value) {<option [value]="option.value">{{ option.label }}</option>}</select></div>
-        <div class="field full"><label>Payment terms wording *</label><input formControlName="paymentTerms"><small>Printed on the quotation; edit when using split or custom terms.</small></div>
-        <div class="field"><label>Advance %</label><input type="number" min="0" max="100" formControlName="advancePercent"></div><div class="field"><label>Balance %</label><input type="number" min="0" max="100" formControlName="balancePercent"></div>
+        <div class="field"><label>Revision No. *</label><input [attr.aria-invalid]="invalidField() === 'revisionNo' || null" formControlName="revisionNo" maxlength="3" [readonly]="!!revisionSourceId" [class.readonly]="!!revisionSourceId">@if (invalidField() === 'revisionNo') { <small class="field-error">{{ message() }}</small> }<small>@if (revisionSourceId) { Automatically assigned for this revision. }</small></div>
+        <div class="field"><label>Quotation date *</label><input type="date" [attr.aria-invalid]="invalidField() === 'quoteDate' || null" formControlName="quoteDate">@if (invalidField() === 'quoteDate') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field"><label>Validity in days *</label><input type="number" min="1" [attr.aria-invalid]="invalidField() === 'validityDays' || null" formControlName="validityDays">@if (invalidField() === 'validityDays') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field"><label>Buyer RFQ Ref.</label><input [attr.aria-invalid]="invalidField() === 'buyerRfqRef' || null" formControlName="buyerRfqRef" placeholder="N/A">@if (invalidField() === 'buyerRfqRef') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field"><label>Document status *</label><select [attr.aria-invalid]="invalidField() === 'documentStatus' || null" formControlName="documentStatus"><option value="Draft">Draft</option><option value="Final">Final</option></select>@if (invalidField() === 'documentStatus') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field full"><label>Buyer *</label><select [attr.aria-invalid]="invalidField() === 'buyerId' || null" formControlName="buyerId"><option value="">Select buyer</option>@for (buyer of store.buyers(); track buyer.id) {<option [value]="buyer.id">{{ buyer.companyName }} — {{ buyer.country }}</option>}</select>@if (invalidField() === 'buyerId') { <small class="field-error">{{ message() }}</small> }<small>Buyers can be added in Master Data.</small></div>
+        <div class="field"><label>Trade term *</label><select [attr.aria-invalid]="invalidField() === 'tradeTerm' || null" formControlName="tradeTerm"><option value="LOCAL">Local delivery</option><option value="EXW">EXW</option><option value="FCA">FCA</option><option value="FOB">FOB</option><option value="CFR">CFR</option><option value="CNF">CNF (CFR cost basis)</option><option value="CIF">CIF</option><option value="DAP">DAP</option><option value="DDP">DDP</option></select>@if (invalidField() === 'tradeTerm') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field"><label>Quotation currency *</label><select [attr.aria-invalid]="invalidField() === 'quoteCurrency' || null" formControlName="quoteCurrency"><option value="USD">USD</option><option value="PKR">PKR</option></select>@if (invalidField() === 'quoteCurrency') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field"><label>Price scenario *</label><select [attr.aria-invalid]="invalidField() === 'scenario' || null" formControlName="scenario"><option value="Minimum">Minimum</option><option value="Target">Target</option><option value="Premium">Premium</option></select>@if (invalidField() === 'scenario') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field"><label>Shipment period (days) *</label><input type="number" min="1" [attr.aria-invalid]="invalidField() === 'shipmentDays' || null" formControlName="shipmentDays">@if (invalidField() === 'shipmentDays') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field full"><label>Payment method *</label><select [attr.aria-invalid]="invalidField() === 'paymentMethod' || null" formControlName="paymentMethod">@for (option of paymentMethods; track option.value) {<option [value]="option.value">{{ option.label }}</option>}</select>@if (invalidField() === 'paymentMethod') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field full"><label>Payment terms wording *</label><input [attr.aria-invalid]="invalidField() === 'paymentTerms' || null" formControlName="paymentTerms">@if (invalidField() === 'paymentTerms') { <small class="field-error">{{ message() }}</small> }<small>Printed on the quotation; edit when using split or custom terms.</small></div>
+        <div class="field"><label>Advance %</label><input type="number" min="0" max="100" [attr.aria-invalid]="invalidField() === 'advancePercent' || null" formControlName="advancePercent">@if (invalidField() === 'advancePercent') { <small class="field-error">{{ message() }}</small> }</div><div class="field"><label>Balance %</label><input type="number" min="0" max="100" [attr.aria-invalid]="invalidField() === 'balancePercent' || null" formControlName="balancePercent">@if (invalidField() === 'balancePercent') { <small class="field-error">{{ message() }}</small> }</div>
         @if (form.controls.advancePercent.value + form.controls.balancePercent.value !== 100) { <div class="field full"><small class="muted">Advance and balance percentages must total 100%.</small></div> }
-        <div class="field"><label>Tenor / credit days</label><input type="number" min="0" formControlName="paymentTenorDays"><small>Financing is calculated on the unpaid balance for this period.</small></div><div class="field full"><label>Payment trigger</label><input formControlName="paymentTrigger"></div>
+        <div class="field"><label>Tenor / credit days</label><input type="number" min="0" [attr.aria-invalid]="invalidField() === 'paymentTenorDays' || null" formControlName="paymentTenorDays">@if (invalidField() === 'paymentTenorDays') { <small class="field-error">{{ message() }}</small> }<small>Financing is calculated on the unpaid balance for this period.</small></div><div class="field full"><label>Payment trigger</label><input [attr.aria-invalid]="invalidField() === 'paymentTrigger' || null" formControlName="paymentTrigger">@if (invalidField() === 'paymentTrigger') { <small class="field-error">{{ message() }}</small> }</div>
       </div>
       <details class="notice"><summary><strong>Trade and payment terminology</strong></summary><p><b>EXW</b> Ex Works · <b>FCA</b> Free Carrier · <b>FOB</b> Free On Board · <b>CFR</b> Cost and Freight · <b>CNF</b> commercial shorthand using CFR cost basis · <b>CIF</b> Cost, Insurance and Freight · <b>DAP</b> Delivered at Place, buyer handles import clearance · <b>DDP</b> Delivered Duty Paid, seller handles costed import clearance, duties and taxes.</p><p><b>TT</b> Telegraphic Transfer · <b>LC at Sight</b> payment against compliant LC documents at sight · <b>Usance LC</b> deferred LC payment · <b>CAD</b> Cash Against Documents · <b>D/P</b> Documents Against Payment · <b>D/A</b> Documents Against Acceptance · <b>Open Account</b> payment after an agreed credit period.</p></details>
     }
@@ -42,14 +43,14 @@
     @if (step() === 1) {
       <div class="card-header"><div><h2>Product, supplier and packing</h2><span class="muted">Product specifications and packaging flow into Annex A.</span></div></div>
       <div class="card-body form-grid">
-        <div class="field full"><label>Rice product *</label><select formControlName="productId"><option value="">Select product</option>@for (product of store.products(); track product.id) {<option [value]="product.id">{{ product.code }} — {{ product.variety }} {{ product.process }}</option>}</select></div>
-        <div class="field full"><label>Supplier / mill price *</label><select formControlName="supplierPriceId"><option value="">Select supplier price</option>@for (supplier of filteredSupplierPrices(); track supplier.id) {<option [value]="supplier.id">{{ supplier.supplierName }} — PKR {{ supplier.ricePricePkrPerMt | number:'1.0-0' }}/MT</option>}</select></div>
-        <div class="field full"><label>Packaging *</label><select formControlName="packagingId"><option value="">Select packaging</option>@for (pack of store.packaging(); track pack.id) {<option [value]="pack.id">{{ pack.code }} — {{ pack.description }}</option>}</select></div>
+        <div class="field full"><label>Rice product *</label><select [attr.aria-invalid]="invalidField() === 'productId' || null" formControlName="productId"><option value="">Select product</option>@for (product of store.products(); track product.id) {<option [value]="product.id">{{ product.code }} — {{ product.variety }} {{ product.process }}</option>}</select>@if (invalidField() === 'productId') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field full"><label>Supplier / mill price *</label><select [attr.aria-invalid]="invalidField() === 'supplierPriceId' || null" formControlName="supplierPriceId"><option value="">Select supplier price</option>@for (supplier of filteredSupplierPrices(); track supplier.id) {<option [value]="supplier.id">{{ supplier.supplierName }} — PKR {{ supplier.ricePricePkrPerMt | number:'1.0-0' }}/MT</option>}</select>@if (invalidField() === 'supplierPriceId') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field full"><label>Packaging *</label><select [attr.aria-invalid]="invalidField() === 'packagingId' || null" formControlName="packagingId"><option value="">Select packaging</option>@for (pack of store.packaging(); track pack.id) {<option [value]="pack.id">{{ pack.code }} — {{ pack.description }}</option>}</select>@if (invalidField() === 'packagingId') { <small class="field-error">{{ message() }}</small> }</div>
       </div>
       @if (selectedProduct(); as product) {
         <div class="selection-summary detailed-summary">
           <div><small>Variety</small><strong>{{ product.variety }}</strong></div><div><small>Processing</small><strong>{{ product.process }}</strong></div>
-          <div><small>Broken</small><strong>{{ product.brokenPercent }}% max</strong></div><div><small>AGL</small><strong>{{ product.aglMm }} mm</strong></div>
+          <div><small>Broken</small><strong>{{ product.brokenPercent }}% max</strong></div><div><small>AGL</small><strong>{{ product.aglMm == null ? 'Not specified' : product.aglMm + ' mm' }}</strong></div>
           <div><small>Moisture</small><strong>{{ product.moistureMaxPercent }}% max</strong></div><div><small>Crop</small><strong>{{ product.cropYear }}</strong></div>
           <div><small>Sortex</small><strong>{{ product.sortexStatus }}</strong></div><div><small>Polish</small><strong>{{ product.millingDegreePolish }}</strong></div>
           <div><small>GMO</small><strong>{{ product.gmoStatus }}</strong></div><div><small>HS Code</small><strong>{{ product.hsCode }}</strong></div><div><small>MOQ</small><strong>{{ product.moqMt }} MT</strong></div>
@@ -70,11 +71,11 @@
     @if (step() === 2) {
       <div class="card-header"><div><h2>Shipment and freight</h2><span class="muted">Select the lane, named place, container and planned load.</span></div></div>
       <div class="card-body form-grid">
-        <div class="field full"><label>Logistics lane *</label><select formControlName="logisticsId"><option value="">Select route</option>@for (lane of store.logistics(); track lane.id) {<option [value]="lane.id">{{ lane.laneCode }} — {{ lane.portOfDischarge }}</option>}</select></div>
-        <div class="field full"><label>Named place / port</label><input formControlName="incotermNamedPlace"><small>FOB uses POL; CFR/CNF/CIF use POD; DAP/DDP require the exact delivery destination.</small></div>
-        <div class="field"><label>Shipment mode *</label><select formControlName="containerType"><option value="20' Dry FCL">20' FCL — Full Container Load</option><option value="40' Dry FCL">40' FCL — Full Container Load</option><option value="LCL">LCL — Less than Container Load</option></select></div>
-        <div class="field"><label>Number of containers *</label><input type="number" min="1" formControlName="containers"></div>
-        <div class="field"><label>Net MT per container *</label><input type="number" min="0.1" step="0.1" formControlName="netMtPerContainer"></div>
+        <div class="field full"><label>Logistics lane *</label><select [attr.aria-invalid]="invalidField() === 'logisticsId' || null" formControlName="logisticsId"><option value="">Select route</option>@for (lane of store.logistics(); track lane.id) {<option [value]="lane.id">{{ lane.laneCode }} — {{ lane.portOfDischarge }}</option>}</select>@if (invalidField() === 'logisticsId') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field full"><label>Named place / port</label><input [attr.aria-invalid]="invalidField() === 'incotermNamedPlace' || null" formControlName="incotermNamedPlace">@if (invalidField() === 'incotermNamedPlace') { <small class="field-error">{{ message() }}</small> }<small>FOB uses POL; CFR/CNF/CIF use POD; DAP/DDP require the exact delivery destination.</small></div>
+        <div class="field"><label>Shipment mode *</label><select [attr.aria-invalid]="invalidField() === 'containerType' || null" formControlName="containerType"><option value="20' Dry FCL">20' FCL — Full Container Load</option><option value="40' Dry FCL">40' FCL — Full Container Load</option><option value="LCL">LCL — Less than Container Load</option></select>@if (invalidField() === 'containerType') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field"><label>Number of containers *</label><input type="number" min="1" [attr.aria-invalid]="invalidField() === 'containers' || null" formControlName="containers">@if (invalidField() === 'containers') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field"><label>Net MT per container *</label><input type="number" min="0.1" step="0.1" [attr.aria-invalid]="invalidField() === 'netMtPerContainer' || null" formControlName="netMtPerContainer">@if (invalidField() === 'netMtPerContainer') { <small class="field-error">{{ message() }}</small> }</div>
         <div class="field"><label>Total net MT</label><input class="readonly" readonly [value]="calculation()?.loading?.totalNetMt ?? 0"></div>
       </div>
       @if (selectedLogistics(); as lane) {
@@ -96,22 +97,85 @@
     @if (step() === 3) {
       <div class="card-header"><div><h2>Currency, profit and commission</h2><span class="muted">These details stay internal and never appear on the client quotation.</span></div></div>
       <div class="card-body form-grid three">
-        <div class="field"><label>Spot PKR per USD *</label><input type="number" min="1" step="0.01" formControlName="spotExchangeRate"></div>
-        <div class="field"><label>FX safety buffer % *</label><input type="number" min="0" max="25" step="0.1" formControlName="fxBufferPercent"></div>
+        <div class="field"><label>Spot PKR per USD *</label><input type="number" min="1" step="0.01" [attr.aria-invalid]="invalidField() === 'spotExchangeRate' || null" formControlName="spotExchangeRate">@if (invalidField() === 'spotExchangeRate') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field"><label>FX safety buffer % *</label><input type="number" min="0" max="25" step="0.1" [attr.aria-invalid]="invalidField() === 'fxBufferPercent' || null" formControlName="fxBufferPercent">@if (invalidField() === 'fxBufferPercent') { <small class="field-error">{{ message() }}</small> }</div>
         <div class="field"><label>Quotation FX rate</label><input class="readonly" readonly [value]="calculation()?.quotationFxRate | number:'1.2-2'"></div>
-        <div class="field"><label>Profit method *</label><select formControlName="profitMethod"><option value="margin">Margin on sales</option><option value="markup">Markup on cost</option></select></div>
-        <div class="field"><label>Minimum profit %</label><input type="number" min="0" step="0.1" formControlName="minimumProfitPercent"></div>
-        <div class="field"><label>Target profit %</label><input type="number" min="0" step="0.1" formControlName="targetProfitPercent"></div>
-        <div class="field"><label>Premium profit %</label><input type="number" min="0" step="0.1" formControlName="premiumProfitPercent"></div>
-        <div class="field"><label>Contingency %</label><input type="number" min="0" step="0.1" formControlName="contingencyPercent"></div>
-        <div class="field"><label>Bank/payment cost %</label><input type="number" min="0" step="0.1" formControlName="bankCostPercent"></div>
-        <div class="field"><label>Payment financing annual %</label><input type="number" min="0" step="0.1" formControlName="paymentFinancingAnnualPercent"></div>
-        <div class="field"><label>Payment bank charges USD</label><input type="number" min="0" step="1" formControlName="paymentBankChargesUsd"></div>
-        <div class="field"><label>Payment risk buffer %</label><input type="number" min="0" step="0.1" formControlName="paymentRiskBufferPercent"></div>
-        <div class="field"><label>Round USD/MT to</label><input type="number" min="0.01" step="0.01" formControlName="priceRoundingUsdPerMt"></div>
-        <div class="field full"><label>Commission agent</label><select formControlName="agentId">@for (agent of store.agents(); track agent.id) {<option [value]="agent.id">{{ agent.name }} — {{ agent.method }} {{ agent.rate }}</option>}</select></div>
-        <div class="field full"><label>Buyer target price USD/MT (optional)</label><input type="number" min="0" step="1" formControlName="buyerTargetUsdPerMt"><small>The app warns when it is below break-even.</small></div>
+        <div class="field"><label>Profit method *</label><select [attr.aria-invalid]="invalidField() === 'profitMethod' || null" formControlName="profitMethod"><option value="margin">Margin on sales</option><option value="markup">Markup on cost</option></select>@if (invalidField() === 'profitMethod') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field"><label>Minimum profit %</label><input type="number" min="0" step="0.1" [attr.aria-invalid]="invalidField() === 'minimumProfitPercent' || null" formControlName="minimumProfitPercent">@if (invalidField() === 'minimumProfitPercent') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field"><label>Target profit %</label><input type="number" min="0" step="0.1" [attr.aria-invalid]="invalidField() === 'targetProfitPercent' || null" formControlName="targetProfitPercent">@if (invalidField() === 'targetProfitPercent') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field"><label>Premium profit %</label><input type="number" min="0" step="0.1" [attr.aria-invalid]="invalidField() === 'premiumProfitPercent' || null" formControlName="premiumProfitPercent">@if (invalidField() === 'premiumProfitPercent') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field"><label>Contingency %</label><input type="number" min="0" step="0.1" [attr.aria-invalid]="invalidField() === 'contingencyPercent' || null" formControlName="contingencyPercent">@if (invalidField() === 'contingencyPercent') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field"><label>Bank/payment cost %</label><input type="number" min="0" step="0.1" [attr.aria-invalid]="invalidField() === 'bankCostPercent' || null" formControlName="bankCostPercent">@if (invalidField() === 'bankCostPercent') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field"><label>Payment financing annual %</label><input type="number" min="0" step="0.1" [attr.aria-invalid]="invalidField() === 'paymentFinancingAnnualPercent' || null" formControlName="paymentFinancingAnnualPercent">@if (invalidField() === 'paymentFinancingAnnualPercent') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field"><label>Payment bank charges USD</label><input type="number" min="0" step="1" [attr.aria-invalid]="invalidField() === 'paymentBankChargesUsd' || null" formControlName="paymentBankChargesUsd">@if (invalidField() === 'paymentBankChargesUsd') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field"><label>Payment risk buffer %</label><input type="number" min="0" step="0.1" [attr.aria-invalid]="invalidField() === 'paymentRiskBufferPercent' || null" formControlName="paymentRiskBufferPercent">@if (invalidField() === 'paymentRiskBufferPercent') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field"><label>Round USD/MT to</label><input type="number" min="0.01" step="0.01" [attr.aria-invalid]="invalidField() === 'priceRoundingUsdPerMt' || null" formControlName="priceRoundingUsdPerMt">@if (invalidField() === 'priceRoundingUsdPerMt') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field full"><label>Commission agent</label><select [attr.aria-invalid]="invalidField() === 'agentId' || null" formControlName="agentId">@for (agent of store.agents(); track agent.id) {<option [value]="agent.id">{{ agent.name }} — {{ agent.method }} {{ agent.rate }}</option>}</select>@if (invalidField() === 'agentId') { <small class="field-error">{{ message() }}</small> }</div>
       </div>
+    }
+
+    @if (step() === 1 || step() === 3) {
+      <section class="sourcing no-print" aria-label="Internal sourcing">
+        <div class="sourcing-heading">
+          <div><h3>Reverse costing</h3><small>Internal only · {{ form.controls.tradeTerm.value }} · {{ form.controls.scenario.value }}
+            {{ calculation()?.selectedProfitPercent | number:'1.0-2' }}% {{ form.controls.profitMethod.value }}</small></div>
+          <div class="field">
+            <label for="buyer-target">Buyer target · USD/MT</label>
+            <input id="buyer-target" type="number" min="0" step="0.01" formControlName="buyerTargetUsdPerMt" placeholder="Optional">
+            @if (invalidField() === 'buyerTargetUsdPerMt') { <small class="field-error">{{ message() }}</small> }
+          </div>
+        </div>
+        @if (comparison(); as c) {
+          @if (c.invalid || form.controls.buyerTargetUsdPerMt.invalid) {
+            <div class="notice warning">Check shipment quantity, costs, exchange rate, commission and profit settings before comparing.</div>
+          } @else {
+            @if (c.target > 0) {
+              @if (c.limit !== null && c.difference !== null) {
+                <div class="limit" aria-live="polite">
+                  <div><small>Maximum rice purchase · PKR/MT</small><strong class="ceiling">{{ c.limit | number:'1.2-2' }}</strong></div>
+                  <div><small>{{ c.supplier.supplierName }}</small>
+                    @if (c.supplier.ricePricePkrPerMt <= 0) { <b>Enter a mill price</b> }
+                    @else if (c.difference < 0) { <b class="loss">Negotiate down by PKR {{ -c.difference | number:'1.2-2' }}/MT</b> }
+                    @else { <b>PKR {{ c.difference | number:'1.2-2' }}/MT below limit</b> }
+                  </div>
+                </div>
+                <small>Rice only. Includes the effect of processing, other costs and rounding up to USD {{ form.controls.priceRoundingUsdPerMt.value | number:'1.2-2' }}/MT increments.</small>
+              } @else {
+                <div class="notice warning">Target is too low even at zero rice cost. Review the other charges or raise the target.</div>
+              }
+            } @else {
+              <p>Enter the buyer’s target to see the maximum rice price you can pay while keeping your selected profit.</p>
+            }
+            <h3>Supplier comparison</h3>
+            <small>{{ c.quantity | number:'1.0-3' }} MT · Current rates with sufficient stock first, then lowest total mill cost. Profit is for the entire order {{ c.target > 0 ? 'at the exact buyer target' : 'at each rounded quote' }}.</small>
+            @if (c.rows.length === 1) { <p>Only one rate for this product. Add another under Master Data → Supplier Prices to compare mills.</p> }
+            @for (row of c.rows; track row.supplier.id) {
+              <article class="mill" [class.chosen]="row.supplier.id === c.supplier.id">
+                <header>
+                  <div><b>{{ row.supplier.supplierName }}</b>
+                    <small>{{ row.supplier.stockMt > 0 ? row.supplier.stockMt + ' MT in stock' : 'Stock unconfirmed' }} · {{ row.supplier.validTo ? 'Valid to ' + row.supplier.validTo : 'No expiry date' }}</small>
+                  </div>
+                  @if (row.status) { <span class="rate-flag">{{ row.status }}</span> }
+                  <button type="button" class="button compact" [disabled]="row.supplier.id === c.supplier.id || row.rank === 2"
+                    (click)="chooseSupplier(row.supplier.id)">{{ row.supplier.id === c.supplier.id ? 'Selected' : 'Use rate' }}</button>
+                </header>
+                <div class="mill-values">
+                  <div><small>Rice · PKR/MT</small>{{ row.supplier.ricePricePkrPerMt | number:'1.0-2' }}</div>
+                  <div><small>Processing + other</small>{{ row.supplier.processingPkrPerMt | number:'1.0-2' }} + {{ row.supplier.otherPkrPerMt | number:'1.0-2' }}</div>
+                  @if (row.supplier.ricePricePkrPerMt > 0 && row.status !== 'Invalid charges') {
+                    <div><small>Mill total · PKR/MT</small>{{ row.millCost | number:'1.0-2' }}</div>
+                    <div><small>Quote · USD/MT</small>{{ row.price | number:'1.2-2' }}</div>
+                    <div [class.loss]="row.profit < 0"><small>{{ c.target > 0 ? 'Target' : 'Quote' }} profit · USD</small>{{ row.profit | number:'1.2-2' }}</div>
+                  }
+                </div>
+                @if (row.rank < 2 && row.supplier.id !== c.supplier.id && c.supplier.ricePricePkrPerMt > 0) {
+                  <small>{{ row.saving >= 0 ? 'Order cost savings' : 'Additional order cost' }} vs selected · {{ (row.saving >= 0 ? row.saving : -row.saving) | currency:'USD' }}</small>
+                }
+              </article>
+            }
+          }
+        } @else { <p>Select a product, supplier, packaging, freight rate and commission option to compare.</p> }
+      </section>
     }
 
     @if (step() === 4) {
@@ -120,26 +184,26 @@
         <h3>Generated document controls</h3>
         <p class="muted terms-help">Each output has its own number, issue date, and Draft/Final status. Numbers are automatically derived from the quotation number and remain editable.</p>
         <div class="form-grid three">
-          <div class="field"><label>Proforma Invoice No.</label><input formControlName="proformaInvoiceNumber"></div>
-          <div class="field"><label>Proforma Invoice date *</label><input type="date" formControlName="proformaInvoiceDate"></div>
-          <div class="field"><label>Proforma Invoice status *</label><select formControlName="proformaInvoiceStatus"><option value="Draft">Draft</option><option value="Final">Final</option></select></div>
-          <div class="field"><label>Sales Contract No.</label><input formControlName="salesContractNumber"></div>
-          <div class="field"><label>Sales Contract date *</label><input type="date" formControlName="salesContractDate"></div>
-          <div class="field"><label>Sales Contract status *</label><select formControlName="salesContractStatus"><option value="Draft">Draft</option><option value="Final">Final</option></select></div>
-          <div class="field"><label>Commercial Invoice No.</label><input formControlName="commercialInvoiceNumber"></div>
-          <div class="field"><label>Commercial Invoice date *</label><input type="date" formControlName="commercialInvoiceDate"></div>
-          <div class="field"><label>Commercial Invoice status *</label><select formControlName="commercialInvoiceStatus"><option value="Draft">Draft</option><option value="Final">Final</option></select></div>
-          <div class="field"><label>Packing List No.</label><input formControlName="packingListNumber"></div>
-          <div class="field"><label>Packing List date *</label><input type="date" formControlName="packingListDate"></div>
-          <div class="field"><label>Packing List status *</label><select formControlName="packingListStatus"><option value="Draft">Draft</option><option value="Final">Final</option></select></div>
+          <div class="field"><label>Proforma Invoice No.</label><input [attr.aria-invalid]="invalidField() === 'proformaInvoiceNumber' || null" formControlName="proformaInvoiceNumber">@if (invalidField() === 'proformaInvoiceNumber') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>Proforma Invoice date *</label><input type="date" [attr.aria-invalid]="invalidField() === 'proformaInvoiceDate' || null" formControlName="proformaInvoiceDate">@if (invalidField() === 'proformaInvoiceDate') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>Proforma Invoice status *</label><select [attr.aria-invalid]="invalidField() === 'proformaInvoiceStatus' || null" formControlName="proformaInvoiceStatus"><option value="Draft">Draft</option><option value="Final">Final</option></select>@if (invalidField() === 'proformaInvoiceStatus') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>Sales Contract No.</label><input [attr.aria-invalid]="invalidField() === 'salesContractNumber' || null" formControlName="salesContractNumber">@if (invalidField() === 'salesContractNumber') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>Sales Contract date *</label><input type="date" [attr.aria-invalid]="invalidField() === 'salesContractDate' || null" formControlName="salesContractDate">@if (invalidField() === 'salesContractDate') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>Sales Contract status *</label><select [attr.aria-invalid]="invalidField() === 'salesContractStatus' || null" formControlName="salesContractStatus"><option value="Draft">Draft</option><option value="Final">Final</option></select>@if (invalidField() === 'salesContractStatus') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>Commercial Invoice No.</label><input [attr.aria-invalid]="invalidField() === 'commercialInvoiceNumber' || null" formControlName="commercialInvoiceNumber">@if (invalidField() === 'commercialInvoiceNumber') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>Commercial Invoice date *</label><input type="date" [attr.aria-invalid]="invalidField() === 'commercialInvoiceDate' || null" formControlName="commercialInvoiceDate">@if (invalidField() === 'commercialInvoiceDate') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>Commercial Invoice status *</label><select [attr.aria-invalid]="invalidField() === 'commercialInvoiceStatus' || null" formControlName="commercialInvoiceStatus"><option value="Draft">Draft</option><option value="Final">Final</option></select>@if (invalidField() === 'commercialInvoiceStatus') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>Packing List No.</label><input [attr.aria-invalid]="invalidField() === 'packingListNumber' || null" formControlName="packingListNumber">@if (invalidField() === 'packingListNumber') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>Packing List date *</label><input type="date" [attr.aria-invalid]="invalidField() === 'packingListDate' || null" formControlName="packingListDate">@if (invalidField() === 'packingListDate') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>Packing List status *</label><select [attr.aria-invalid]="invalidField() === 'packingListStatus' || null" formControlName="packingListStatus"><option value="Draft">Draft</option><option value="Final">Final</option></select>@if (invalidField() === 'packingListStatus') { <small class="field-error">{{ message() }}</small> }</div>
         </div>
 
         <h3>Invoice and shipment references</h3>
         <div class="form-grid">
-          <div class="field"><label>Purchase Order reference</label><input formControlName="purchaseOrderRef" placeholder="N/A"></div>
-          <div class="field"><label>Bill of Lading number</label><input formControlName="billOfLadingNumber" placeholder="TBC until shipment"></div>
-          <div class="field"><label>Vessel name</label><input formControlName="vesselName" placeholder="TBC until booking"></div>
-          <div class="field"><label>Voyage number</label><input formControlName="voyageNumber" placeholder="TBC until booking"></div>
+          <div class="field"><label>Purchase Order reference</label><input [attr.aria-invalid]="invalidField() === 'purchaseOrderRef' || null" formControlName="purchaseOrderRef" placeholder="N/A">@if (invalidField() === 'purchaseOrderRef') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>Bill of Lading number</label><input [attr.aria-invalid]="invalidField() === 'billOfLadingNumber' || null" formControlName="billOfLadingNumber" placeholder="TBC until shipment">@if (invalidField() === 'billOfLadingNumber') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>Vessel name</label><input [attr.aria-invalid]="invalidField() === 'vesselName' || null" formControlName="vesselName" placeholder="TBC until booking">@if (invalidField() === 'vesselName') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>Voyage number</label><input [attr.aria-invalid]="invalidField() === 'voyageNumber' || null" formControlName="voyageNumber" placeholder="TBC until booking">@if (invalidField() === 'voyageNumber') { <small class="field-error">{{ message() }}</small> }</div>
           <div class="field full"><label>Container number(s)</label><textarea rows="2" formControlName="containerNumbers" placeholder="One or more container identifiers"></textarea></div>
           <div class="field full"><label>Consignee details</label><textarea rows="3" formControlName="consigneeDetails" placeholder="Leave blank to use the buyer details"></textarea></div>
           <div class="field full"><label>Notify party</label><textarea rows="2" formControlName="notifyParty"></textarea></div>
@@ -147,28 +211,28 @@
 
         <h3>Commercial offer wording</h3>
         <div class="form-grid">
-          <div class="field"><label>Quantity tolerance %</label><input type="number" step="0.1" formControlName="quantityTolerancePercent"></div>
-          <div class="field"><label>LC opening deadline</label><input formControlName="lcOpeningDeadline"></div>
-          <div class="field full"><label>Shipment plan</label><input formControlName="shipmentPlan"></div>
+          <div class="field"><label>Quantity tolerance %</label><input type="number" step="0.1" [attr.aria-invalid]="invalidField() === 'quantityTolerancePercent' || null" formControlName="quantityTolerancePercent">@if (invalidField() === 'quantityTolerancePercent') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>LC opening deadline</label><input [attr.aria-invalid]="invalidField() === 'lcOpeningDeadline' || null" formControlName="lcOpeningDeadline">@if (invalidField() === 'lcOpeningDeadline') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field full"><label>Shipment plan</label><input [attr.aria-invalid]="invalidField() === 'shipmentPlan' || null" formControlName="shipmentPlan">@if (invalidField() === 'shipmentPlan') { <small class="field-error">{{ message() }}</small> }</div>
           <div class="field full"><label>Price basis</label><textarea rows="2" formControlName="priceBasis"></textarea></div>
           <div class="field full"><label>Final invoice basis</label><textarea rows="2" formControlName="finalInvoiceBasis"></textarea></div>
         </div>
 
         <h3>Shipment & documentary-credit controls</h3>
         <div class="form-grid">
-          <div class="field"><label>Partial shipment</label><input formControlName="partialShipment"></div><div class="field"><label>Transshipment</label><input formControlName="transshipment"></div>
-          <div class="field"><label>Vessel service</label><select formControlName="vesselService"><option value="Direct Vessel">Direct Vessel</option><option value="Transshipment">Transshipment</option><option value="To Be Confirmed">To Be Confirmed</option></select></div><div class="field"><label>Container stuffing location</label><input formControlName="containerStuffing"></div>
-          <div class="field"><label>Stuffing date</label><input type="date" formControlName="stuffingDate"></div><div class="field"><label>Seal number</label><input formControlName="sealNumber"></div>
-          <div class="field"><label>VGM — Verified Gross Mass (kg)</label><input type="number" min="0" formControlName="verifiedGrossMassKg"></div><div class="field"><label>ETD — Estimated Time of Departure</label><input type="date" formControlName="etd"></div><div class="field"><label>ETA — Estimated Time of Arrival</label><input type="date" formControlName="eta"></div>
-          <div class="field full"><label>Shipment commencement</label><textarea rows="2" formControlName="shipmentCommencement"></textarea></div><div class="field full"><label>Latest shipment date wording</label><input formControlName="latestShipmentDateText"></div>
-          <div class="field"><label>LC expiry place</label><input formControlName="lcExpiryPlace"></div><div class="field"><label>Presentation period</label><input formControlName="presentationPeriod"></div>
-          <div class="field"><label>LC confirmation</label><input formControlName="lcConfirmation"></div><div class="field"><label>Confirmation charges</label><input formControlName="confirmationCharges"></div>
-          <div class="field full"><label>Bank charges</label><textarea rows="2" formControlName="bankCharges"></textarea></div><div class="field"><label>Amendment charges</label><input formControlName="amendmentCharges"></div>
-          <div class="field"><label>Document discrepancy charges</label><input formControlName="documentDiscrepancyCharges"></div><div class="field"><label>Draft LC review</label><input formControlName="draftLcReview"></div>
-          <div class="field"><label>LC governing rules</label><input formControlName="lcGoverningRules"></div><div class="field"><label>Freight validity</label><input formControlName="freightValidity"></div>
-          <div class="field"><label>Insurance for CIF</label><input formControlName="insuranceForCif"></div><div class="field full"><label>Taxes / duties</label><input formControlName="taxesDuties"></div>
-          <div class="field"><label>Special legalization</label><input formControlName="specialLegalization"></div><div class="field"><label>Buyer documentary wording</label><input formControlName="buyerDocumentaryWording"></div>
-          <div class="field full"><label>Final shipment instructions</label><input formControlName="finalShipmentInstructions"></div>
+          <div class="field"><label>Partial shipment</label><input [attr.aria-invalid]="invalidField() === 'partialShipment' || null" formControlName="partialShipment">@if (invalidField() === 'partialShipment') { <small class="field-error">{{ message() }}</small> }</div><div class="field"><label>Transshipment</label><input [attr.aria-invalid]="invalidField() === 'transshipment' || null" formControlName="transshipment">@if (invalidField() === 'transshipment') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>Vessel service</label><select [attr.aria-invalid]="invalidField() === 'vesselService' || null" formControlName="vesselService"><option value="Direct Vessel">Direct Vessel</option><option value="Transshipment">Transshipment</option><option value="To Be Confirmed">To Be Confirmed</option></select>@if (invalidField() === 'vesselService') { <small class="field-error">{{ message() }}</small> }</div><div class="field"><label>Container stuffing location</label><input [attr.aria-invalid]="invalidField() === 'containerStuffing' || null" formControlName="containerStuffing">@if (invalidField() === 'containerStuffing') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>Stuffing date</label><input type="date" [attr.aria-invalid]="invalidField() === 'stuffingDate' || null" formControlName="stuffingDate">@if (invalidField() === 'stuffingDate') { <small class="field-error">{{ message() }}</small> }</div><div class="field"><label>Seal number</label><input [attr.aria-invalid]="invalidField() === 'sealNumber' || null" formControlName="sealNumber">@if (invalidField() === 'sealNumber') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>VGM — Verified Gross Mass (kg)</label><input type="number" min="0" [attr.aria-invalid]="invalidField() === 'verifiedGrossMassKg' || null" formControlName="verifiedGrossMassKg">@if (invalidField() === 'verifiedGrossMassKg') { <small class="field-error">{{ message() }}</small> }</div><div class="field"><label>ETD — Estimated Time of Departure</label><input type="date" [attr.aria-invalid]="invalidField() === 'etd' || null" formControlName="etd">@if (invalidField() === 'etd') { <small class="field-error">{{ message() }}</small> }</div><div class="field"><label>ETA — Estimated Time of Arrival</label><input type="date" [attr.aria-invalid]="invalidField() === 'eta' || null" formControlName="eta">@if (invalidField() === 'eta') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field full"><label>Shipment commencement</label><textarea rows="2" formControlName="shipmentCommencement"></textarea></div><div class="field full"><label>Latest shipment date wording</label><input [attr.aria-invalid]="invalidField() === 'latestShipmentDateText' || null" formControlName="latestShipmentDateText">@if (invalidField() === 'latestShipmentDateText') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>LC expiry place</label><input [attr.aria-invalid]="invalidField() === 'lcExpiryPlace' || null" formControlName="lcExpiryPlace">@if (invalidField() === 'lcExpiryPlace') { <small class="field-error">{{ message() }}</small> }</div><div class="field"><label>Presentation period</label><input [attr.aria-invalid]="invalidField() === 'presentationPeriod' || null" formControlName="presentationPeriod">@if (invalidField() === 'presentationPeriod') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>LC confirmation</label><input [attr.aria-invalid]="invalidField() === 'lcConfirmation' || null" formControlName="lcConfirmation">@if (invalidField() === 'lcConfirmation') { <small class="field-error">{{ message() }}</small> }</div><div class="field"><label>Confirmation charges</label><input [attr.aria-invalid]="invalidField() === 'confirmationCharges' || null" formControlName="confirmationCharges">@if (invalidField() === 'confirmationCharges') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field full"><label>Bank charges</label><textarea rows="2" formControlName="bankCharges"></textarea></div><div class="field"><label>Amendment charges</label><input [attr.aria-invalid]="invalidField() === 'amendmentCharges' || null" formControlName="amendmentCharges">@if (invalidField() === 'amendmentCharges') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>Document discrepancy charges</label><input [attr.aria-invalid]="invalidField() === 'documentDiscrepancyCharges' || null" formControlName="documentDiscrepancyCharges">@if (invalidField() === 'documentDiscrepancyCharges') { <small class="field-error">{{ message() }}</small> }</div><div class="field"><label>Draft LC review</label><input [attr.aria-invalid]="invalidField() === 'draftLcReview' || null" formControlName="draftLcReview">@if (invalidField() === 'draftLcReview') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>LC governing rules</label><input [attr.aria-invalid]="invalidField() === 'lcGoverningRules' || null" formControlName="lcGoverningRules">@if (invalidField() === 'lcGoverningRules') { <small class="field-error">{{ message() }}</small> }</div><div class="field"><label>Freight validity</label><input [attr.aria-invalid]="invalidField() === 'freightValidity' || null" formControlName="freightValidity">@if (invalidField() === 'freightValidity') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>Insurance for CIF</label><input [attr.aria-invalid]="invalidField() === 'insuranceForCif' || null" formControlName="insuranceForCif">@if (invalidField() === 'insuranceForCif') { <small class="field-error">{{ message() }}</small> }</div><div class="field full"><label>Taxes / duties</label><input [attr.aria-invalid]="invalidField() === 'taxesDuties' || null" formControlName="taxesDuties">@if (invalidField() === 'taxesDuties') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field"><label>Special legalization</label><input [attr.aria-invalid]="invalidField() === 'specialLegalization' || null" formControlName="specialLegalization">@if (invalidField() === 'specialLegalization') { <small class="field-error">{{ message() }}</small> }</div><div class="field"><label>Buyer documentary wording</label><input [attr.aria-invalid]="invalidField() === 'buyerDocumentaryWording' || null" formControlName="buyerDocumentaryWording">@if (invalidField() === 'buyerDocumentaryWording') { <small class="field-error">{{ message() }}</small> }</div>
+          <div class="field full"><label>Final shipment instructions</label><input [attr.aria-invalid]="invalidField() === 'finalShipmentInstructions' || null" formControlName="finalShipmentInstructions">@if (invalidField() === 'finalShipmentInstructions') { <small class="field-error">{{ message() }}</small> }</div>
           <div class="field full"><label>Standard export documents included</label><textarea rows="2" formControlName="standardDocumentsIncluded"></textarea></div>
           <div class="field full"><label>Additional documents where applicable</label><textarea rows="2" formControlName="additionalDocuments"></textarea></div>
         </div>
@@ -203,11 +267,18 @@
             <div><small>Total cartons</small><strong>{{ result.loading.totalCartons | number:'1.0-0' }}</strong></div>
           </div>
           @if (form.controls.documentStatus.value === 'Final') { <div class="notice warning"><strong>Final lock:</strong> Saving this quotation as Final will freeze this revision. Any later commercial change will create a new revision automatically.</div> }
+          @if (finalIssues().length) {
+            <div class="notice danger" role="alert">
+              <strong>Resolve before marking Final</strong>
+              <ul>@for (issue of finalIssues(); track issue) { <li>{{ issue }}</li> }</ul>
+              <button type="button" class="button compact" (click)="goToStep(0)">Edit quotation</button>
+            </div>
+          }
           <div class="warnings">
             <h3>Automatic checks</h3>
             @if (result.warnings.length) {
               @for (warning of result.warnings; track warning) { <div class="notice danger">⚠ {{ warning }}</div> }
-            } @else { <div class="notice success">✓ No warnings. The quotation is ready to save.</div> }
+            } @else if (!finalIssues().length) { <div class="notice success">✓ No warnings. The quotation is ready to save.</div> }
           </div>
           <div class="field"><label>Internal notes</label><textarea rows="4" formControlName="notes" placeholder="Optional notes that remain inside the application"></textarea></div>
         </div>

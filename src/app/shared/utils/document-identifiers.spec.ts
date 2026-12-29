@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { QuotationRecord } from '../../core/models/domain.models';
 import { createDefaultQuotationDocument } from '../../core/data/quotation-document.defaults';
-import { deriveDocumentNumber, documentDate, documentNumber, documentStatus } from './document-identifiers';
+import { deriveDocumentNumber, documentDate, documentNumber, documentStatus, pdfName, freezeDocument } from './document-identifiers';
 
 function record(): QuotationRecord {
   const document = createDefaultQuotationDocument();
@@ -13,6 +13,20 @@ function record(): QuotationRecord {
 }
 
 describe('document identifiers', () => {
+  it('keeps Windows filenames safe and distinguishes revisions and statuses', () => {
+    const item = record();
+    item.document.proformaInvoiceNumber = 'PI/7:8';
+    expect(pdfName(item, 'proforma')).toBe('PI-7-8_Rev00_2026-08-12_Draft.pdf');
+  });
+
+  it('freezes the issued copy without nesting earlier documents', () => {
+    const item = record();
+    item.document.proformaInvoiceStatus = 'Final';
+    const copy = freezeDocument(item);
+    item.document.proformaInvoiceStatus = 'Draft';
+    expect(copy.document.proformaInvoiceStatus).toBe('Final');
+    expect(copy.frozen).toBeUndefined();
+  });
   it.each([
     ['proforma', 'AAF-PI-2026-1010'],
     ['sales-contract', 'AAF-SC-2026-1010'],

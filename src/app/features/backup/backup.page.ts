@@ -36,12 +36,13 @@ export class BackupPage {
   }
 
   closeFile(): void {
-    if (!confirm('Close the current data session? Unsaved form changes will be lost.')) return;
-    this.store.closeDataFile();
+    if (!confirm('Close this session? Saved records will remain available under Resume saved session. Unsaved form changes will be lost.')) return;
+    void this.run(() => this.store.closeDataFile(), '');
   }
 
   private async run(action: () => Promise<void>, success: string): Promise<void> {
     this.message.set('');
+    this.store.importNotice.set('');
     this.error.set('');
     try {
       const pending = action();

@@ -10,6 +10,7 @@ import {
   TradeTerm,
 } from '../models/domain.models';
 import { QuotationCalculatorService } from './quotation-calculator.service';
+import { compareSuppliers } from './supplier-comparison';
 
 type CalculationLookups = Parameters<QuotationCalculatorService['calculate']>[1];
 
@@ -220,6 +221,43 @@ function numericLeaves(value: unknown): number[] {
 
 describe('QuotationCalculatorService', () => {
   const calculator = new QuotationCalculatorService();
+
+  describe('reverse costing and supplier comparison', () => {
+    it.each(['LOCAL','EXW','FCA','FOB','CFR','CNF','CIF','DAP','DDP'] as TradeTerm[])('finds the last affordable paisa for %s', tradeTerm => {
+      const data = lookups();
+      const quote = input({ tradeTerm, buyerTargetUsdPerMt: 1102.25, priceRoundingUsdPerMt: 5,
+        balancePercent: 70, advancePercent: 30, paymentMethod: 'tt', paymentTenorDays: 90,
+        paymentFinancingAnnualPercent: 12, paymentBankChargesUsd: 80, paymentRiskBufferPercent: 2 });
+      for (const method of ['none','invoice-percent','fixed-per-container','usd-per-mt'] as const) {
+        data.agent = { ...data.agent, method, rate: 3 };
+        for (const profitMethod of ['markup','margin'] as const) {
+          quote.profitMethod = profitMethod;
+          const limit = compareSuppliers(calculator, quote, data, [data.supplier]).limit!;
+          expect(limit).toBeGreaterThan(0);
+          const price = (ricePricePkrPerMt: number) => calculator.calculate(quote, {
+            ...data, supplier: { ...data.supplier, ricePricePkrPerMt },
+          }).quotedPriceUsdPerMt;
+          expect(price(limit)).toBeLessThanOrEqual(1100);
+          expect(price(limit + 0.01)).toBeGreaterThan(1102.25);
+        }
+      }
+    });
+
+    it('orders available suppliers by total mill cost and keeps other products out', () => {
+      const data = lookups();
+      const mill = data.supplier;
+      const suppliers = [mill, { ...mill, id: 'lower', ricePricePkrPerMt: 105000, processingPkrPerMt: 0 },
+        { ...mill, id: 'old', validTo: '2025-01-01', ricePricePkrPerMt: 1 },
+        { ...mill, id: 'other', productId: 'another' }];
+      const result = compareSuppliers(calculator, input(), data, suppliers);
+      expect(result.rows.map(r => r.supplier.id)).toEqual(['lower', mill.id, 'old']);
+      expect(result.rows[0].millCost).toBe(110000);
+      expect(result.rows[2].status).toBe('Expired');
+      expect(result.limit).toBeNull();
+      expect(compareSuppliers(calculator, input({buyerTargetUsdPerMt: 1}), data, suppliers).limit).toBeNull();
+      expect(mill.ricePricePkrPerMt).toBe(100000);
+    });
+  });
 
   describe('base cost and loading calculations', () => {
     it('calculates quantities, packaging, origin costs, and utilization from independent units', () => {
@@ -542,6 +580,8 @@ describe('QuotationCalculatorService', () => {
     it('includes tenor financing, bank charges, and payment-risk buffer in break-even cost', () => {
       const result = calculator.calculate(input({
         paymentMethod: 'usance-lc',
+        advancePercent: 0,
+        balancePercent: 100,
         paymentTenorDays: 90,
         paymentFinancingAnnualPercent: 10,
         paymentBankChargesUsd: 100,
@@ -556,6 +596,14 @@ describe('QuotationCalculatorService', () => {
         10,
       );
       expect(result.costs.selectedTermCostUsd).toBeCloseTo(baseCost + result.costs.paymentCostsUsd, 10);
+    });
+
+    it('finances only the unpaid portion of a split payment', () => {
+      const result = calculator.calculate(input({
+        paymentMethod: 'tt', advancePercent: 30, balancePercent: 70,
+        paymentTenorDays: 90, paymentFinancingAnnualPercent: 10,
+      }), lookups());
+      expect(result.costs.paymentFinancingUsd).toBeCloseTo(result.costs.fobCostUsd * 0.7 * 0.1 * 90 / 365, 10);
     });
 
     it('warns about expired rates, placeholder ports, FCA review, and container mismatches', () => {

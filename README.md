@@ -2,35 +2,42 @@
 
 A browser-based quotation, costing and proforma-invoice system for **AVENA AGRO FOODS PRIVATE LIMITED**.
 
-This edition stores business data in a JSON file on the computer. The browser stores the selected file handle in IndexedDB so the app can try to reconnect to that file later; business records are not stored in IndexedDB or localStorage.
+## Sales dashboard in v2.6
 
-## Storage model
+Choose a quotation year and select a month to filter the totals, rankings, follow-ups and recent records. Select the month again to clear it. The chart shows months with issued quotations. All values use the saved USD calculation.
 
-```text
-Netlify / installed Angular PWA
-        ↓
-Open or create avena-data.json
-        ↓
-Read/write directly on the computer
-        ↓
-Buyers, products, supplier prices, packaging,
-logistics, agents, company settings and quotations
-```
+Each quotation number contributes its highest non-draft revision, or its latest draft if none has been issued. Drafts are excluded from sales totals. Accepted and rejected quotations determine the decision percentages. Estimated profit and weighted margin use accepted quotes only. These figures use the quotation date and current status, so they do not represent payment receipts or historical status changes.
 
-Recommended location:
+Sent and negotiating quotes appear in follow-ups. Overdue quotes stay visible but leave the active pipeline. Expiry uses the same validity period as the printed quotation. The dashboard shows the disk mirror status separately from downloaded backups.
 
-```text
-Documents\Avena Quotation System\avena-data.json
-```
+## Reverse costing and supplier comparison in v2.5
 
-The app remembers the selected file handle in IndexedDB. On startup, it attempts to reopen the file if the browser still grants permission. If permission is unavailable, use **Reconnect last file** on the start screen or choose **Open existing data file** and select the JSON file again. Clearing site data or browser storage removes the remembered handle, but does not remove the JSON data file.
+Open **Product & packing** or **Profit & commission**. Enter the buyer's target in USD per metric ton, including when the quotation displays PKR. The maximum rice purchase price in PKR per metric ton uses the selected mill's processing and other charges. It preserves the chosen profit scenario after the selling price rounds up. For example, a USD 1,002 ceiling with USD 5 increments permits a rounded quote up to USD 1,000.
+
+The comparison uses the same shipment, currency conversion, packaging, payment terms and commission for every mill offering that product. It groups current rates with enough stock first, then rates needing confirmation, then unavailable rates. Within each group, it sorts by rice plus processing and other mill charges. A zero stock entry means stock needs confirmation.
+
+Profit is in USD for the full order at the exact target, or at each mill's rounded selling price when no target is entered. **Use rate** changes the supplier for this quotation. It does not change master prices. Review any rate and costing warnings before relying on the estimates.
+
+## Quotation workflow in v2.4
+
+The wizard checks earlier steps when you jump ahead. Correct highlighted fields before continuing. Review lists checks that block Final status. Saving as Final requires confirmation and locks that revision.
+
+Unsaved edits are kept temporarily in this tab's session storage. Refreshing the same quotation with the same saved session version offers recovery. Leaving and confirming discard clears these edits. Save the quotation to include it in your database and JSON backups.
+
+Older files with blank average grain length or chalky grain limits keep these values as unspecified.
+
+## Storage since v2.3
+
+The browser stores the working database in IndexedDB. **Download backup** exports a full JSON copy. **Link disk file** optionally mirrors saves to a file on your computer. After upgrading, check your working records and link the intended file again.
+
+Read [Working data and backups](LOCAL-FILE-STORAGE.md) for recovery, importing and handling conflicting edits.
 
 ## Included
 
 - Angular 22 standalone application
 - Offline PWA service worker and installable manifest
-- Direct local JSON-file storage through the File System Access API
-- IndexedDB stores the selected file handle only; business records stay in the JSON file
+- Browser storage with optional disk mirroring and separate save indicators
+- Validated JSON imports, duplicate revision checks and protection against stale saves across tabs
 - Product, supplier/mill, packaging, logistics, commission-agent and buyer records
 - PKR cost entry with automatic USD conversion and FX safety buffer
 - LOCAL, EXW, FCA, FOB, CFR, CNF (CFR cost basis), CIF, DAP and DDP calculations
@@ -91,9 +98,9 @@ The app opens at `http://localhost:4200`.
 On the first screen choose either:
 
 - **Open existing data file** — select your current `avena-data.json`
-- **Create new data file** — choose a location and create a new starter database
+- **Create new data file** — start a browser session with demo data
 
-Every explicit save writes the complete updated database back to the open JSON file.
+Use **Data File & Backups** to link a disk copy or download a backup.
 
 ## Test the production PWA
 
@@ -104,7 +111,7 @@ npm run serve:pwa
 
 Open `http://localhost:8080` in Chrome or Edge.
 
-The Angular service worker caches application assets for offline use. It does not contain your quotation database; business data stays in the JSON file you select.
+The Angular service worker caches application assets for offline use. The working database is stored separately in IndexedDB.
 
 ## Deploy to Netlify
 
@@ -126,21 +133,19 @@ After deployment, open the HTTPS Netlify URL in Chrome or Edge and select your l
 
 ## First-time business setup
 
-1. Create a new `avena-data.json` in your Documents folder.
+1. Create a new session and link a disk copy in your Documents folder.
 2. Open **Company & Defaults** and complete address, contact, export IDs and bank details.
 3. Open **Master Data → Supplier Prices** and enter current AL-Saeed / other mill prices.
 4. Open **Master Data → Packaging** and enter actual packaging rates and confirmed dimensions.
 5. Open **Master Data → Logistics** and enter destination ports, charges, freight and validity.
 6. Create quotations, review the editable document controls, and resolve warnings before printing.
 7. Choose Quotation, Proforma Invoice, Sales Contract, Commercial Invoice or Packing List in the preview, then print/save the selected PDF.
-8. Make periodic copies of `avena-data.json` using File Explorer or another file backup tool. The app currently has no in-app JSON backup or restore function.
+8. Download dated JSON backups periodically and before replacing a session.
 
 ## Important limitations
 
-- The browser may reconnect to the remembered data file when permission is available. Otherwise, reconnect or select the file again from the start screen.
-- Moving, renaming or deleting the open file can cause a save to fail until it is reopened.
-- Different computers do not synchronize automatically.
-- The PWA may cache application code/assets in browser Cache Storage. IndexedDB stores the selected file handle; business records are kept in the selected JSON file.
+- Clearing site data removes the working database. Keep a separate JSON backup.
+- Different computers and browser profiles do not synchronize automatically.
 - Container payload and volume limits are planning values. Confirm carrier equipment, CSC plate and road limits.
 - Demo specifications and dimensions must be replaced with actual agreed values.
 
@@ -158,10 +163,10 @@ ngsw-config.json                       Offline app-cache configuration
 netlify.toml                           Netlify build + SPA redirect
 ```
 
-## v2.2 safety workflow
+## v2.3 safety workflow
 
 - **Final = locked:** saving a quotation as Final freezes that revision. Use **Create Revision / New revision** for later changes.
-- **Data file:** saves write directly to the selected JSON file. The app does not currently create automatic or manual JSON backup copies; copy the file outside the app for backup.
+- **Data file** — Closing preserves the working session. Importing or creating a replacement disconnects the old disk link.
 - **Pre-PDF validation:** the quotation preview blocks Print / Save PDF when critical commercial/document checks fail.
 
-See `CHANGES-SAFETY-UPGRADES-v2.2.md` for details.
+See [Working data and backups](LOCAL-FILE-STORAGE.md) for the current storage workflow.

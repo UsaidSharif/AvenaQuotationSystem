@@ -14,10 +14,16 @@
         <p>Import your JSON once. The app keeps working data in this browser and can download a backup anytime.</p>
       </div>
 
-      @if (fileMessage()) { <div class="notice success">{{ fileMessage() }}</div> }
+      @if (store.startupError()) { <div class="notice danger">{{ store.startupError() }}</div> }
+      @if (store.conflict()) { <div class="notice danger">Session changed in another tab. Reload this page to continue.</div> }
       @if (fileError()) { <div class="notice danger">{{ fileError() }}</div> }
 
       <div class="file-actions">
+        @if (store.closedName()) {
+          <button class="button primary file-action" type="button" [disabled]="fileBusy()" (click)="resumeSession()">
+            <strong>Resume saved session</strong><span>{{ store.closedName() }}</span>
+          </button>
+        }
         <button class="button primary file-action" type="button" [disabled]="fileBusy()" (click)="openDataFile()">
           <strong>Open existing data file</strong>
           <span>Select avena-data.json (must start with version 1)</span>
@@ -55,7 +61,7 @@
       <div class="sidebar-footer">
         <span class="connection" [class.offline]="!online()">● {{ online() ? 'Online' : 'Offline mode' }}</span>
         <small class="data-file-name">{{ store.dataFileName() }}</small>
-        <small>Working copy saved in this browser.</small>
+        <small>Browser session · {{ store.diskStatus() }}</small>
       </div>
     </aside>
 
@@ -67,7 +73,7 @@
           <span>{{ store.dataFileName() }} · browser session</span>
         </div>
         <div class="topbar-actions">
-          <button class="button compact change-file-button" type="button" (click)="openDataFile()">Change file</button>
+          <button class="button compact change-file-button" type="button" [disabled]="fileBusy()" (click)="openDataFile()">Change file</button>
           <a class="button primary compact" routerLink="/quotes/new">New Quote</a>
         </div>
       </header>
@@ -82,7 +88,17 @@
       @if (fileError()) { <div class="notice danger page-message no-print">{{ fileError() }}</div> }
       @if (fileMessage()) { <div class="notice success page-message no-print">{{ fileMessage() }}</div> }
 
-      <main class="page-container"><router-outlet /></main>
+      @if (store.conflict()) {
+        <div class="notice danger page-message no-print" role="alert">Another tab changed this session. Your last change was not saved. Copy any unsaved edits, then reload this page.</div>
+      }
+      @if (store.diskWarning()) {
+        <div class="notice warning page-message no-print" role="alert">{{ store.diskStatus() }} <a routerLink="/backup">Data File &amp; Backups</a></div>
+      }
+      <main class="page-container">
+        @for (generation of [store.sessionGeneration()]; track generation) {
+          <router-outlet />
+        }
+      </main>
     </div>
 
     @if (menuOpen()) { <button class="menu-backdrop" type="button" aria-label="Close menu" (click)="closeMenu()"></button> }
