@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnInit, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { AppStoreService } from '../../core/services/app-store.service';
 
@@ -10,11 +10,13 @@ import { AppStoreService } from '../../core/services/app-store.service';
 })
 export class SettingsPage implements OnInit {
   private readonly fb = inject(FormBuilder);
+  private readonly changeDetector = inject(ChangeDetectorRef);
   readonly store = inject(AppStoreService);
   readonly savedMessage = signal('');
   readonly error = signal('');
 
   readonly companyForm = this.fb.nonNullable.group({
+    logoImage: [''], signatureImage: [''],
     legalName: ['', Validators.required], tradingName: [''], tagline: [''],
     address: [''], processingFacility: [''], cityCountry: ['Pakistan'],
     phone: [''], email: [''], website: [''], ntn: [''], strn: [''],
@@ -35,6 +37,25 @@ export class SettingsPage implements OnInit {
   ngOnInit(): void {
     this.companyForm.patchValue(this.store.company());
     this.defaultsForm.patchValue(this.store.settings());
+  }
+
+  async setImage(input: HTMLInputElement, key: 'logoImage' | 'signatureImage'): Promise<void> {
+    const file = input.files?.[0];
+    if (!file) return;
+    input.value = '';
+    this.error.set('');
+    try {
+      if (!['image/png','image/jpeg'].includes(file.type) || file.size > 280000) throw new Error('Choose a PNG or JPEG up to 280 KB.');
+      const image = await createImageBitmap(file);
+      image.close();
+      const reader = new FileReader();
+      reader.onload = () => {
+        this.companyForm.controls[key].setValue(String(reader.result));
+        this.changeDetector.markForCheck();
+      };
+      reader.onerror = () => this.error.set('Could not read this image.');
+      reader.readAsDataURL(file);
+    } catch { this.error.set('Choose a readable PNG or JPEG up to 280 KB.'); }
   }
 
   async saveCompany(): Promise<void> {

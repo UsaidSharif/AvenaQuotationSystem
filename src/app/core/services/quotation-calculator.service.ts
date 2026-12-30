@@ -1,4 +1,5 @@
 import { Injectable } from '@angular/core';
+import { splitError } from '../../shared/utils/commercial-terms';
 import {
   AppSettings,
   CommissionAgent,
@@ -9,6 +10,40 @@ import {
   QuotationInput,
   SupplierPrice,
 } from '../models/domain.models';
+
+export function shipmentPacking(totalNetMt: number, packaging: PackagingOption) {
+  const totalNetKg = totalNetMt * 1000;
+  const totalBags = packaging.retailBagKg > 0 ? Math.ceil(totalNetKg / packaging.retailBagKg) : 0;
+  const outerPackType = packaging.outerPackType ?? 'Carton';
+  const totalCartons = outerPackType === 'Carton' && packaging.bagsPerCarton > 0
+    ? Math.ceil(totalBags / packaging.bagsPerCarton) : 0;
+  const totalMasterBags = outerPackType === 'Master Bag' && packaging.bagsPerMasterBag > 0
+    ? Math.ceil(totalBags / packaging.bagsPerMasterBag) : 0;
+  const outerPackCount = outerPackType === 'Carton'
+    ? totalCartons
+    : outerPackType === 'Master Bag'
+      ? totalMasterBags
+      : totalBags;
+  const outerPackTareKg = outerPackType === 'Carton'
+    ? packaging.cartonTareKg
+    : outerPackType === 'Master Bag'
+      ? packaging.masterBagTareKg
+      : 0;
+  const totalPackagingTareKg = (totalBags * packaging.bagTareGrams / 1000) + (outerPackCount * outerPackTareKg);
+  const dimensionVolumeCbm = packaging.lengthCm * packaging.widthCm * packaging.heightCm / 1_000_000;
+  const declaredVolumeCbm = packaging.volumeCbm ?? 0;
+  const isBagOnly = outerPackType === 'None' || (outerPackType === 'Carton' && packaging.bagsPerCarton <= 1);
+  const estimatedSingleBagVolumeCbm = packaging.retailBagKg > 0
+    ? packaging.retailBagKg / 50 * 0.06
+    : 0;
+  const outerPackVolumeCbm = declaredVolumeCbm > 0
+    ? declaredVolumeCbm
+    : isBagOnly && estimatedSingleBagVolumeCbm > 0
+      ? estimatedSingleBagVolumeCbm
+      : dimensionVolumeCbm;
+  const totalCargoVolumeCbm = outerPackCount * outerPackVolumeCbm;
+  return { totalNetKg, totalBags, totalCartons, totalMasterBags, totalPackagingTareKg, outerPackType, outerPackTareKg, outerPackVolumeCbm, totalCargoVolumeCbm };
+}
 
 export const QUOTATION_CALCULATION_VERSION = 2;
 
@@ -116,38 +151,9 @@ export class QuotationCalculatorService {
 
     const quoteDate = new Date(`${input.quoteDate}T00:00:00`);
     const totalNetMt = Math.max(0, input.containers) * Math.max(0, input.netMtPerContainer);
-    const totalNetKg = totalNetMt * 1000;
-    const totalBags = packaging.retailBagKg > 0 ? Math.ceil(totalNetKg / packaging.retailBagKg) : 0;
-    const outerPackType = packaging.outerPackType ?? 'Carton';
-    const totalCartons = outerPackType === 'Carton' && packaging.bagsPerCarton > 0
-      ? Math.ceil(totalBags / packaging.bagsPerCarton) : 0;
-    const totalMasterBags = outerPackType === 'Master Bag' && packaging.bagsPerMasterBag > 0
-      ? Math.ceil(totalBags / packaging.bagsPerMasterBag) : 0;
-    const outerPackCount = outerPackType === 'Carton'
-      ? totalCartons
-      : outerPackType === 'Master Bag'
-        ? totalMasterBags
-        : totalBags;
-    const outerPackTareKg = outerPackType === 'Carton'
-      ? packaging.cartonTareKg
-      : outerPackType === 'Master Bag'
-        ? packaging.masterBagTareKg
-        : 0;
-    const totalPackagingTareKg = (totalBags * packaging.bagTareGrams / 1000) + (outerPackCount * outerPackTareKg);
+    const { totalNetKg, totalBags, totalCartons, totalMasterBags, totalPackagingTareKg, outerPackType, outerPackTareKg, outerPackVolumeCbm, totalCargoVolumeCbm } = shipmentPacking(totalNetMt, packaging);
     const grossCargoPerContainerKg = input.containers > 0
       ? (totalNetKg + totalPackagingTareKg) / input.containers : 0;
-    const dimensionVolumeCbm = packaging.lengthCm * packaging.widthCm * packaging.heightCm / 1_000_000;
-    const declaredVolumeCbm = packaging.volumeCbm ?? 0;
-    const isBagOnly = outerPackType === 'None' || (outerPackType === 'Carton' && packaging.bagsPerCarton <= 1);
-    const estimatedSingleBagVolumeCbm = packaging.retailBagKg > 0
-      ? packaging.retailBagKg / 50 * 0.06
-      : 0;
-    const outerPackVolumeCbm = declaredVolumeCbm > 0
-      ? declaredVolumeCbm
-      : isBagOnly && estimatedSingleBagVolumeCbm > 0
-        ? estimatedSingleBagVolumeCbm
-        : dimensionVolumeCbm;
-    const totalCargoVolumeCbm = outerPackCount * outerPackVolumeCbm;
     const cargoVolumePerContainerCbm = input.containers > 0
       ? totalCargoVolumeCbm / input.containers : 0;
 
@@ -248,10 +254,12 @@ export class QuotationCalculatorService {
                 : input.tradeTerm === 'FCA'
                   ? fcaCostUsd
                   : fobCostUsd;
-    const financedBalanceUsd = selectedTermBaseCostUsd * input.balancePercent / 100;
-    const paymentFinancingUsd = financedBalanceUsd
-      * input.paymentFinancingAnnualPercent / 100
-      * input.paymentTenorDays / 365;
+    const partError = input.paymentMethod === 'split' ? splitError(input.paymentParts) : '';
+    if (partError) warnings.push(partError);
+    const weightedDays = input.paymentMethod === 'split'
+      ? (partError ? 0 : input.paymentParts!.reduce((sum,p) => sum + p.days * p.percent / 100, 0))
+      : input.paymentTenorDays * input.balancePercent / 100;
+    const paymentFinancingUsd = selectedTermBaseCostUsd * input.paymentFinancingAnnualPercent / 100 * weightedDays / 365;
     const paymentBankChargesUsd = input.paymentBankChargesUsd;
     const paymentRiskBufferUsd = selectedTermBaseCostUsd * input.paymentRiskBufferPercent / 100;
     const paymentCostsUsd = paymentFinancingUsd + paymentBankChargesUsd + paymentRiskBufferUsd;

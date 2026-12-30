@@ -6,6 +6,17 @@
     <div class="card-header"><div><h2>Company profile</h2><span class="muted">Printed on client documents</span></div></div>
     <div class="card-body form-grid">
       <div class="field full"><label>Legal company name *</label><input formControlName="legalName"></div>
+      @for (key of ['logoImage','signatureImage']; track key) {
+        <div class="field">
+          <label [for]="key">{{ key === 'logoImage' ? 'Letterhead logo' : 'Authorized signature' }}</label>
+          <input #upload [id]="key" type="file" accept="image/png,image/jpeg" (change)="setImage(upload,key === 'logoImage' ? 'logoImage' : 'signatureImage')">
+          @if (companyForm.get(key)?.value; as image) {
+            <img [src]="image" alt="Preview" style="max-width:100%;max-height:65px">
+            <button type="button" class="button compact" (click)="companyForm.get(key)?.setValue('')">Remove image</button>
+          }
+        </div>
+      }
+      <small class="field full">PNG or JPEG up to 280 KB. Saved images are included in quotation snapshots and JSON backups. Signatures appear only when selected on a final document.</small>
       <div class="field"><label>Trading name</label><input formControlName="tradingName"></div><div class="field"><label>Tagline</label><input formControlName="tagline"></div>
       <div class="field full"><label>Registered office</label><textarea rows="3" formControlName="address"></textarea></div>
       <div class="field full"><label>Processing facility</label><textarea rows="3" formControlName="processingFacility"></textarea></div>

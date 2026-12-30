@@ -27,15 +27,60 @@
         <div class="field"><label>Buyer RFQ Ref.</label><input [attr.aria-invalid]="invalidField() === 'buyerRfqRef' || null" formControlName="buyerRfqRef" placeholder="N/A">@if (invalidField() === 'buyerRfqRef') { <small class="field-error">{{ message() }}</small> }</div>
         <div class="field"><label>Document status *</label><select [attr.aria-invalid]="invalidField() === 'documentStatus' || null" formControlName="documentStatus"><option value="Draft">Draft</option><option value="Final">Final</option></select>@if (invalidField() === 'documentStatus') { <small class="field-error">{{ message() }}</small> }</div>
         <div class="field full"><label>Buyer *</label><select [attr.aria-invalid]="invalidField() === 'buyerId' || null" formControlName="buyerId"><option value="">Select buyer</option>@for (buyer of store.buyers(); track buyer.id) {<option [value]="buyer.id">{{ buyer.companyName }} — {{ buyer.country }}</option>}</select>@if (invalidField() === 'buyerId') { <small class="field-error">{{ message() }}</small> }<small>Buyers can be added in Master Data.</small></div>
+        @if (buyerTemplates().length) {
+          <div class="field full">
+            <label for="reuse-terms">Reuse this buyer’s payment schedule and document instructions</label>
+            <select id="reuse-terms" #template (change)="reuseTerms(template.value); template.value = ''">
+              <option value="">Choose a previous quotation (optional)</option>
+              @for (q of buyerTemplates(); track q.id) {
+                <option [value]="q.id">{{ q.quoteNumber }} · Rev {{ q.document.revisionNo }} · {{ q.input.paymentTerms }}</option>
+              }
+            </select>
+          </div>
+        }
         <div class="field"><label>Trade term *</label><select [attr.aria-invalid]="invalidField() === 'tradeTerm' || null" formControlName="tradeTerm"><option value="LOCAL">Local delivery</option><option value="EXW">EXW</option><option value="FCA">FCA</option><option value="FOB">FOB</option><option value="CFR">CFR</option><option value="CNF">CNF (CFR cost basis)</option><option value="CIF">CIF</option><option value="DAP">DAP</option><option value="DDP">DDP</option></select>@if (invalidField() === 'tradeTerm') { <small class="field-error">{{ message() }}</small> }</div>
         <div class="field"><label>Quotation currency *</label><select [attr.aria-invalid]="invalidField() === 'quoteCurrency' || null" formControlName="quoteCurrency"><option value="USD">USD</option><option value="PKR">PKR</option></select>@if (invalidField() === 'quoteCurrency') { <small class="field-error">{{ message() }}</small> }</div>
         <div class="field"><label>Price scenario *</label><select [attr.aria-invalid]="invalidField() === 'scenario' || null" formControlName="scenario"><option value="Minimum">Minimum</option><option value="Target">Target</option><option value="Premium">Premium</option></select>@if (invalidField() === 'scenario') { <small class="field-error">{{ message() }}</small> }</div>
         <div class="field"><label>Shipment period (days) *</label><input type="number" min="1" [attr.aria-invalid]="invalidField() === 'shipmentDays' || null" formControlName="shipmentDays">@if (invalidField() === 'shipmentDays') { <small class="field-error">{{ message() }}</small> }</div>
-        <div class="field full"><label>Payment method *</label><select [attr.aria-invalid]="invalidField() === 'paymentMethod' || null" formControlName="paymentMethod">@for (option of paymentMethods; track option.value) {<option [value]="option.value">{{ option.label }}</option>}</select>@if (invalidField() === 'paymentMethod') { <small class="field-error">{{ message() }}</small> }</div>
-        <div class="field full"><label>Payment terms wording *</label><input [attr.aria-invalid]="invalidField() === 'paymentTerms' || null" formControlName="paymentTerms">@if (invalidField() === 'paymentTerms') { <small class="field-error">{{ message() }}</small> }<small>Printed on the quotation; edit when using split or custom terms.</small></div>
+        <div class="field full">
+          <label for="payment-method">Payment method *</label>
+          <div class="payment-picker">
+            <select id="payment-method" [attr.aria-invalid]="invalidField() === 'paymentMethod' || null" formControlName="paymentMethod">
+              @for (option of paymentMethods; track option.value) {<option [value]="option.value">{{ option.label }}</option>}
+            </select>
+            @if (form.controls.paymentMethod.value !== 'split') {
+              <button class="button primary" type="button" (click)="startSplit()">Split payment</button>
+            }
+          </div>
+          @if (form.controls.paymentMethod.value !== 'split') {
+            <small>Combine two or more methods, such as 70% LC and 30% TT or advance.</small>
+          }
+          @if (invalidField() === 'paymentMethod') { <small class="field-error">{{ message() }}</small> }
+        </div>
+        @if (form.controls.paymentMethod.value === 'split') {
+          <div class="field full split-payment">
+            <strong>Payment schedule · {{ splitTotal() | number:'1.0-4' }}% of invoice</strong>
+            @for (part of parts.value; track $index; let i = $index) {
+              <div class="portion">
+                <label>Method<select [ngModel]="part.method" [ngModelOptions]="{standalone:true}" (ngModelChange)="editPart(i,{method:$event})">
+                  @for (option of partMethods; track option.value) { <option [value]="option.value">{{ option.value === 'advance-tt' ? 'Advance TT' : option.label }}</option> }
+                </select></label>
+                <label>Share %<input type="number" min="0.01" max="100" step="0.01" [ngModel]="part.percent" [ngModelOptions]="{standalone:true}" (ngModelChange)="editPart(i,{percent:$event})"></label>
+                <label>Credit days<input type="number" min="0" [disabled]="part.method === 'advance-tt' || part.method === 'lc-at-sight'" [ngModel]="part.days" [ngModelOptions]="{standalone:true}" (ngModelChange)="editPart(i,{days:$event})"></label>
+                <label>Payment trigger<input [ngModel]="part.trigger" [ngModelOptions]="{standalone:true}" (ngModelChange)="editPart(i,{trigger:$event})"></label>
+                @if (parts.value.length > 2) { <button class="button compact" type="button" (click)="removePart(i)">Remove</button> }
+              </div>
+            }
+            <div><button class="button compact" type="button" (click)="addPart()">＋ Add payment portion</button></div>
+            <small>Only advance TT counts as prepaid. Financing uses each portion’s credit days.</small>
+            <b>{{ form.controls.paymentTerms.value }}</b>
+          </div>
+        } @else {
+        <div class="field full"><label>Payment terms wording *</label><input [attr.aria-invalid]="invalidField() === 'paymentTerms' || null" formControlName="paymentTerms">@if (invalidField() === 'paymentTerms') { <small class="field-error">{{ message() }}</small> }<small>This wording appears on the quotation.</small></div>
         <div class="field"><label>Advance %</label><input type="number" min="0" max="100" [attr.aria-invalid]="invalidField() === 'advancePercent' || null" formControlName="advancePercent">@if (invalidField() === 'advancePercent') { <small class="field-error">{{ message() }}</small> }</div><div class="field"><label>Balance %</label><input type="number" min="0" max="100" [attr.aria-invalid]="invalidField() === 'balancePercent' || null" formControlName="balancePercent">@if (invalidField() === 'balancePercent') { <small class="field-error">{{ message() }}</small> }</div>
         @if (form.controls.advancePercent.value + form.controls.balancePercent.value !== 100) { <div class="field full"><small class="muted">Advance and balance percentages must total 100%.</small></div> }
         <div class="field"><label>Tenor / credit days</label><input type="number" min="0" [attr.aria-invalid]="invalidField() === 'paymentTenorDays' || null" formControlName="paymentTenorDays">@if (invalidField() === 'paymentTenorDays') { <small class="field-error">{{ message() }}</small> }<small>Financing is calculated on the unpaid balance for this period.</small></div><div class="field full"><label>Payment trigger</label><input [attr.aria-invalid]="invalidField() === 'paymentTrigger' || null" formControlName="paymentTrigger">@if (invalidField() === 'paymentTrigger') { <small class="field-error">{{ message() }}</small> }</div>
+        }
       </div>
       <details class="notice"><summary><strong>Trade and payment terminology</strong></summary><p><b>EXW</b> Ex Works · <b>FCA</b> Free Carrier · <b>FOB</b> Free On Board · <b>CFR</b> Cost and Freight · <b>CNF</b> commercial shorthand using CFR cost basis · <b>CIF</b> Cost, Insurance and Freight · <b>DAP</b> Delivered at Place, buyer handles import clearance · <b>DDP</b> Delivered Duty Paid, seller handles costed import clearance, duties and taxes.</p><p><b>TT</b> Telegraphic Transfer · <b>LC at Sight</b> payment against compliant LC documents at sight · <b>Usance LC</b> deferred LC payment · <b>CAD</b> Cash Against Documents · <b>D/P</b> Documents Against Payment · <b>D/A</b> Documents Against Acceptance · <b>Open Account</b> payment after an agreed credit period.</p></details>
     }
@@ -179,7 +224,7 @@
     }
 
     @if (step() === 4) {
-      <div class="card-header"><div><h2>Document controls</h2><span class="muted">Manage quotation wording and the documents generated from this transaction.</span></div><button class="button" type="button" (click)="resetDocumentControls()">Reset standard wording</button></div>
+      <div class="card-header"><div><h2>Document controls</h2><span class="muted">Standard terms follow payment, packing and shipment choices. Edited sections stay custom until reset. Final documents retain their saved details.</span></div><button class="button" type="button" (click)="resetDocumentControls()">Reset standard wording</button></div>
       <div class="card-body document-controls">
         <h3>Generated document controls</h3>
         <p class="muted terms-help">Each output has its own number, issue date, and Draft/Final status. Numbers are automatically derived from the quotation number and remain editable.</p>
@@ -205,6 +250,9 @@
           <div class="field"><label>Vessel name</label><input [attr.aria-invalid]="invalidField() === 'vesselName' || null" formControlName="vesselName" placeholder="TBC until booking">@if (invalidField() === 'vesselName') { <small class="field-error">{{ message() }}</small> }</div>
           <div class="field"><label>Voyage number</label><input [attr.aria-invalid]="invalidField() === 'voyageNumber' || null" formControlName="voyageNumber" placeholder="TBC until booking">@if (invalidField() === 'voyageNumber') { <small class="field-error">{{ message() }}</small> }</div>
           <div class="field full"><label>Container number(s)</label><textarea rows="2" formControlName="containerNumbers" placeholder="One or more container identifiers"></textarea></div>
+          <div class="field"><label for="mode">Mode of transport</label><input id="mode" formControlName="transportMode" placeholder="Sea, road or multimodal"></div>
+          <div class="field"><label for="shipped">Actual shipment date</label><input type="date" id="shipped" formControlName="shipmentDate"></div>
+          <div class="field full"><label for="marks">Shipping marks</label><input id="marks" formControlName="shippingMarks" placeholder="Enter the marks on the packages or No marks"></div>
           <div class="field full"><label>Consignee details</label><textarea rows="3" formControlName="consigneeDetails" placeholder="Leave blank to use the buyer details"></textarea></div>
           <div class="field full"><label>Notify party</label><textarea rows="2" formControlName="notifyParty"></textarea></div>
         </div>

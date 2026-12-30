@@ -1,12 +1,12 @@
 import { CurrencyPipe, DecimalPipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, HostListener, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { compareSuppliers } from '../../core/services/supplier-comparison';
-import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { FormBuilder, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   CommissionAgent, ContainerType, DocumentStatus, LogisticsRate, PackagingOption, Product,
-  PaymentMethod, ProfitMethod, QuoteCalculation, QuoteCurrency, QuoteScenario, QuotationDocumentDetails, VesselService,
+  PaymentPart, PaymentMethod, ProfitMethod, QuoteCalculation, QuoteCurrency, QuoteScenario, QuotationDocumentDetails, VesselService,
   QuotationInput, QuotationRecord, SupplierPrice, TradeTerm,
 } from '../../core/models/domain.models';
 import { AppStoreService } from '../../core/services/app-store.service';
@@ -15,11 +15,11 @@ import { QuotationCalculatorService } from '../../core/services/quotation-calcul
 import { QuotationValidationService } from '../../core/services/quotation-validation.service';
 import { createDefaultQuotationDocument } from '../../core/data/quotation-document.defaults';
 import { createId, nowIso, todayIso } from '../../shared/utils/ids';
-import { paymentMethodLabel, paymentMethodOptions } from '../../shared/utils/commercial-terms';
-import { deriveDocumentNumber } from '../../shared/utils/document-identifiers';
+import { paymentMethodLabel, paymentMethodOptions, splitError, splitWording } from '../../shared/utils/commercial-terms';
+import { deriveDocumentNumber, docFields, linkedTypes } from '../../shared/utils/document-identifiers';
 
 @Component({
-  imports: [ReactiveFormsModule, RouterLink, CurrencyPipe, DecimalPipe],
+  imports: [FormsModule, ReactiveFormsModule, RouterLink, CurrencyPipe, DecimalPipe],
   templateUrl: './quote-wizard.page.html',
   styleUrl: './quote-wizard.page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -62,6 +62,7 @@ export class QuoteWizardPage implements OnInit {
     containerType: ["20' Dry FCL" as ContainerType, Validators.required],
     containers: [1, [Validators.required, Validators.min(1)]],
     netMtPerContainer: [25, [Validators.required, Validators.min(0.1)]],
+    paymentParts: this.fb.nonNullable.control<PaymentPart[]>([]),
     paymentMethod: ['advance-tt' as PaymentMethod, Validators.required],
     paymentTerms: ['100% Advance TT', Validators.required],
     advancePercent: [100, [Validators.required, Validators.min(0), Validators.max(100)]],
@@ -142,6 +143,9 @@ export class QuoteWizardPage implements OnInit {
     packingListStatus: ['Draft' as DocumentStatus, Validators.required],
     purchaseOrderRef: ['N/A'],
     billOfLadingNumber: [''],
+    shippingMarks: [''],
+    transportMode: [''],
+    shipmentDate: [''],
     vesselName: [''],
     voyageNumber: [''],
     containerNumbers: [''],
@@ -152,12 +156,15 @@ export class QuoteWizardPage implements OnInit {
 
   ngOnInit(): void {
     this.applyDefaultValues();
+    this.refreshTerms();
     this.loadRequestedQuotation();
     this.restoreDraft();
+    this.previousTerms = this.standardTerms();
 
     this.form.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
       this.message.set('');
       this.invalidField.set('');
+      this.refreshTerms();
       this.recalculate();
       this.rememberDraft();
     });
@@ -174,7 +181,118 @@ export class QuoteWizardPage implements OnInit {
     this.form.controls.logisticsId.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.refreshNamedPlace());
     this.form.controls.tradeTerm.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.applyTradeTerm());
     this.form.controls.paymentMethod.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(method => this.applyPaymentMethod(method));
+    this.refreshTerms();
     this.recalculate();
+  }
+
+  readonly partMethods = paymentMethodOptions.filter(o => !['split','custom'].includes(o.value));
+  readonly parts = this.form.controls.paymentParts;
+  startSplit(): void {
+    const method = this.form.controls.paymentMethod;
+    method.markAsDirty();
+    method.setValue('split');
+  }
+
+  buyerTemplates(): QuotationRecord[] {
+    return this.store.quotations().filter(q => q.input.buyerId === this.form.controls.buyerId.value && q.id !== this.existingId);
+  }
+
+  reuseTerms(id: string): void {
+    const source = this.buyerTemplates().find(q => q.id === id);
+    if (!source || !confirm('Replace the current payment schedule and buyer document instructions with those from ' + source.quoteNumber + '?')) return;
+    const { paymentMethod, paymentParts, paymentTerms, advancePercent, balancePercent, paymentTenorDays, paymentTrigger } = source.input;
+    const { buyerDocumentaryWording, specialLegalization, buyerAcknowledgement } = source.document;
+    this.form.markAsDirty();
+    this.form.patchValue({paymentMethod, paymentParts:structuredClone(paymentParts ?? []), paymentTerms, advancePercent,
+      balancePercent, paymentTenorDays, paymentTrigger, buyerDocumentaryWording, specialLegalization, buyerAcknowledgement},
+      {emitEvent:false});
+    this.form.updateValueAndValidity();
+  }
+  splitTotal(): number { return this.parts.value.reduce((sum,p) => sum + (p.percent || 0), 0); }
+
+  private part(method: PaymentPart['method'], percent: number): PaymentPart {
+    const credit = ['usance-lc','da','open-account'].includes(method);
+    const trigger = method === 'advance-tt' ? 'Before production' : method === 'lc-at-sight' ? 'At sight'
+      : credit ? 'From bill of lading date' : 'Against documents';
+    return { method, percent, trigger, days: credit ? 90 : 0 };
+  }
+
+  setParts(parts: PaymentPart[]): void {
+    this.parts.markAsDirty();
+    this.parts.setValue(parts);
+  }
+
+  editPart(index: number, patch: Partial<PaymentPart>): void {
+    this.setParts(this.parts.value.map((p,i) => i !== index ? p : patch.method
+      ? this.part(patch.method, p.percent) : { ...p, ...patch }));
+  }
+
+  addPart(): void { this.setParts([...this.parts.value, this.part('tt', Math.max(0,100 - this.splitTotal()))]); }
+  removePart(index: number): void { this.setParts(this.parts.value.filter((_,i) => i !== index)); }
+
+  private standardTerms() {
+    const f = this.form.getRawValue();
+    const parts = f.paymentMethod === 'split' ? f.paymentParts : undefined;
+    const generated = createDefaultQuotationDocument(f.paymentTerms, f.shipmentDays, f.tradeTerm, f.paymentMethod, {
+      parts, packaging: this.selectedPackaging(), currency: f.quoteCurrency, place: f.incotermNamedPlace,
+      plan: this.defaultShipmentPlan(), sample: this.selectedProduct()?.referenceSample,
+    });
+    generated.incotermNamedPlace = this.defaultNamedPlace();
+    return generated;
+  }
+
+  private previousTerms?: QuotationDocumentDetails;
+  private refreshTerms(): void {
+    const f = this.form.controls;
+    if (f.paymentMethod.value === 'split') {
+      const parts = this.parts.value;
+      const advance = parts.reduce((sum,p) => sum + (p.method === 'advance-tt' ? p.percent : 0),0);
+      this.form.patchValue({ paymentTerms: splitWording(parts), advancePercent: advance, balancePercent: 100 - advance,
+        paymentTenorDays: Math.max(0,...parts.map(p => p.days)), paymentTrigger: 'As specified per portion' }, {emitEvent:false});
+    }
+    const previous = this.previousTerms;
+    const generated = this.standardTerms();
+    for (const key of ['priceBasis','shipmentPlan','lcOpeningDeadline','lcExpiryPlace','presentationPeriod',
+      'lcConfirmation','confirmationCharges','amendmentCharges','documentDiscrepancyCharges','draftLcReview',
+      'lcGoverningRules','shipmentCommencement','latestShipmentDateText','paymentSecurityTerms','freightValidity',
+      'insuranceForCif','taxesDuties','commercialConditions','qualityPackingInspectionTerms','shipmentDocumentationTerms',
+      'standardDocumentsIncluded','additionalDocuments'] as const) {
+      if (!previous || f[key].value === previous[key] || (!f[key].dirty && this.legacyDefault(key,f[key].value))) {
+        f[key].setValue(generated[key], {emitEvent:false});
+      } else if (!f[key].dirty && f[key].value && f[key].value.includes('\n')) {
+        // Refresh unchanged clauses while retaining buyer-specific wording elsewhere in a section.
+        const before = previous[key].split('\n');
+        const after = generated[key].split('\n');
+        const lines = f[key].value.split('\n').map(line => {
+          const index = before.indexOf(line);
+          if (index >= 0 && after[index]) return after[index];
+          if (key === 'qualityPackingInspectionTerms' && line === 'Packaging: Bag material, size, printing, private-label or OEM artwork, marking, master-bag configuration and special packing requirements require written approval before production.') return after[1];
+          if (key === 'commercialConditions' && line === 'Price basis: The quotation must state one selected trade term and one exact named place or port. Official Incoterms are identified as Incoterms 2020. Prices are in USD per metric ton unless stated otherwise.') return after[0];
+          if (key === 'shipmentDocumentationTerms' && line === 'Shipment commencement: After receipt of 100% advance payment by TT, artwork approval and final shipping instructions.') return after[0];
+          return line;
+        });
+        f[key].setValue(lines.join('\n'),{emitEvent:false});
+      }
+    }
+    this.previousTerms = generated;
+  }
+
+  private legacyDefault(key: string, value: string): boolean {
+    return (key === 'priceBasis' && value === 'USD per MT based on stated quality, packing, quantity and shipment terms')
+      || (key === 'shipmentPlan' && value === '')
+      || (key === 'shipmentCommencement' && value === 'After receipt of 100% advance payment by TT, artwork approval and final shipping instructions')
+      || (key === 'latestShipmentDateText' && value === 'Within ' + this.form.controls.shipmentDays.value + ' days after receiving advance payment');
+  }
+
+  private freshReferences(): void {
+    for (const type of linkedTypes) {
+      const [number,date,status] = docFields[type];
+      this.form.controls[number].setValue(deriveDocumentNumber(this.previewQuoteNumber(),type),{emitEvent:false});
+      this.form.controls[date].setValue(todayIso(),{emitEvent:false});
+      this.form.controls[status].setValue('Draft',{emitEvent:false});
+    }
+    this.form.patchValue({ purchaseOrderRef:'N/A', billOfLadingNumber:'', vesselName:'', voyageNumber:'',
+      containerNumbers:'', sealNumber:'', stuffingDate:'', shippingMarks:'', shipmentDate:'', transportMode:'', etd:'', eta:'', verifiedGrossMassKg:0 },{emitEvent:false});
   }
 
   readonly comparison = computed(() => {
@@ -240,7 +358,11 @@ export class QuoteWizardPage implements OnInit {
   }
 
   private applyPaymentMethod(method: PaymentMethod): void {
-    const presets: Record<PaymentMethod, { advance: number; balance: number; tenor: number; trigger: string }> = {
+    if (method === 'split') {
+      if (!this.parts.value.length) this.parts.setValue([this.part('lc-at-sight',70),this.part('tt',30)], {emitEvent:false});
+      return;
+    }
+    const presets: Record<Exclude<PaymentMethod,'split'>, { advance: number; balance: number; tenor: number; trigger: string }> = {
       'advance-tt': { advance: 100, balance: 0, tenor: 0, trigger: 'Before production' },
       'tt': { advance: 0, balance: 100, tenor: 0, trigger: 'As agreed by TT' },
       'lc-at-sight': { advance: 0, balance: 100, tenor: 0, trigger: 'At sight against compliant documents' },
@@ -252,30 +374,12 @@ export class QuoteWizardPage implements OnInit {
       'custom': { advance: this.form.controls.advancePercent.value, balance: this.form.controls.balancePercent.value, tenor: this.form.controls.paymentTenorDays.value, trigger: this.form.controls.paymentTrigger.value },
     };
     const preset = presets[method];
-    const defaults = createDefaultQuotationDocument(
-      paymentMethodLabel(method),
-      this.form.controls.shipmentDays.value,
-      this.form.controls.tradeTerm.value,
-      method,
-    );
     this.form.patchValue({
       paymentTerms: paymentMethodLabel(method),
       advancePercent: preset.advance,
       balancePercent: preset.balance,
       paymentTenorDays: preset.tenor,
       paymentTrigger: preset.trigger,
-      lcOpeningDeadline: defaults.lcOpeningDeadline,
-      lcExpiryPlace: defaults.lcExpiryPlace,
-      presentationPeriod: defaults.presentationPeriod,
-      lcConfirmation: defaults.lcConfirmation,
-      confirmationCharges: defaults.confirmationCharges,
-      amendmentCharges: defaults.amendmentCharges,
-      documentDiscrepancyCharges: defaults.documentDiscrepancyCharges,
-      draftLcReview: defaults.draftLcReview,
-      lcGoverningRules: defaults.lcGoverningRules,
-      shipmentCommencement: defaults.shipmentCommencement,
-      latestShipmentDateText: defaults.latestShipmentDateText,
-      paymentSecurityTerms: defaults.paymentSecurityTerms,
     }, { emitEvent: false });
     this.recalculate();
   }
@@ -297,7 +401,7 @@ export class QuoteWizardPage implements OnInit {
         sessionStorage.removeItem(this.draftKey);
         return;
       }
-      this.form.setValue(JSON.parse(saved), { emitEvent: false });
+      this.form.patchValue(JSON.parse(saved), { emitEvent: false });
       this.form.markAsDirty();
       this.recovery.set('Unsaved edits restored. Save to add them to your records.');
     } catch { this.recovery.set('Draft recovery unavailable. Save before leaving.'); }
@@ -405,14 +509,7 @@ export class QuoteWizardPage implements OnInit {
       consigneeDetails: this.form.controls.consigneeDetails.value,
       notifyParty: this.form.controls.notifyParty.value,
     };
-    const defaults = createDefaultQuotationDocument(
-      this.form.controls.paymentTerms.value,
-      this.form.controls.shipmentDays.value,
-      this.form.controls.tradeTerm.value,
-      this.form.controls.paymentMethod.value,
-    );
-    defaults.incotermNamedPlace = this.defaultNamedPlace();
-    defaults.shipmentPlan = this.defaultShipmentPlan();
+    const defaults = this.standardTerms();
     this.form.patchValue({
       ...defaults,
       revisionNo: currentRevision,
@@ -473,6 +570,11 @@ export class QuoteWizardPage implements OnInit {
       }
     }
 
+    const issuing = linkedTypes.filter(type => {
+      const status = docFields[type][2];
+      return record.document[status] === 'Final' && this.form.controls[status].enabled;
+    });
+    if (issuing.length && !confirm('Lock the following documents as Final? ' + issuing.join(', '))) return;
     if (record.document.documentStatus === 'Final' && !confirm('Lock ' + record.quoteNumber + ' revision ' + record.document.revisionNo + ' as Final? Later changes require a new revision.')) return;
     this.saving.set(true);
     try {
@@ -544,6 +646,7 @@ export class QuoteWizardPage implements OnInit {
         documentStatus: 'Draft',
         notes: source.notes,
       }, { emitEvent: false });
+      this.freshReferences();
       return;
     }
 
@@ -560,6 +663,15 @@ export class QuoteWizardPage implements OnInit {
       documentStatus: copyId ? 'Draft' : document.documentStatus,
       notes: source.notes,
     }, { emitEvent: false });
+    if (copyId) {
+      this.form.controls.quoteDate.setValue(todayIso(),{emitEvent:false});
+      this.freshReferences();
+    } else {
+      for (const type of linkedTypes) {
+        const keys = docFields[type];
+        if (document[keys[2]] === 'Final') for (const key of keys) this.form.controls[key].disable({emitEvent:false});
+      }
+    }
   }
 
   private buildInput(): QuotationInput {
@@ -570,6 +682,7 @@ export class QuoteWizardPage implements OnInit {
       productId: raw.productId, supplierPriceId: raw.supplierPriceId, packagingId: raw.packagingId,
       logisticsId: raw.logisticsId, containerType: raw.containerType, containers: raw.containers,
       netMtPerContainer: raw.netMtPerContainer, paymentTerms: raw.paymentTerms,
+      paymentParts: raw.paymentMethod === 'split' ? raw.paymentParts : undefined,
       paymentMethod: raw.paymentMethod, advancePercent: raw.advancePercent, balancePercent: raw.balancePercent,
       paymentTenorDays: raw.paymentTenorDays, paymentTrigger: raw.paymentTrigger,
       paymentFinancingAnnualPercent: raw.paymentFinancingAnnualPercent,
@@ -621,6 +734,7 @@ export class QuoteWizardPage implements OnInit {
       packingListDate: raw.packingListDate || raw.quoteDate,
       packingListStatus: raw.packingListStatus,
       purchaseOrderRef: raw.purchaseOrderRef || 'N/A', billOfLadingNumber: raw.billOfLadingNumber,
+      shippingMarks: raw.shippingMarks, transportMode: raw.transportMode, shipmentDate: raw.shipmentDate,
       vesselName: raw.vesselName, voyageNumber: raw.voyageNumber,
       containerNumbers: raw.containerNumbers, consigneeDetails: raw.consigneeDetails,
       notifyParty: raw.notifyParty,
@@ -632,20 +746,13 @@ export class QuoteWizardPage implements OnInit {
   }
 
   private applyTradeTerm(): void {
-    const defaults = createDefaultQuotationDocument(
-      this.form.controls.paymentTerms.value,
-      this.form.controls.shipmentDays.value,
-      this.form.controls.tradeTerm.value,
-      this.form.controls.paymentMethod.value,
-    );
-    this.form.patchValue({
-      incotermNamedPlace: this.defaultNamedPlace(),
-      freightValidity: defaults.freightValidity,
-      insuranceForCif: defaults.insuranceForCif,
-      taxesDuties: defaults.taxesDuties,
-      commercialConditions: defaults.commercialConditions,
-    }, { emitEvent: false });
-    this.recalculate();
+    this.refreshNamedPlace();
+    if (!this.existingId && !this.revisionSourceId) {
+      for (const type of linkedTypes) {
+        const control = this.form.controls[docFields[type][0]];
+        if (!control.dirty) control.setValue(deriveDocumentNumber(this.previewQuoteNumber(),type),{emitEvent:false});
+      }
+    }
   }
 
   private defaultNamedPlace(): string {
@@ -691,6 +798,8 @@ export class QuoteWizardPage implements OnInit {
       }
       if (i === 0) {
         if (!this.store.buyers().some(b => b.id === f.buyerId.value)) return this.problem(i, 'buyerId', 'Select an available buyer.');
+        if (f.paymentMethod.value === 'split' && splitError(this.parts.value))
+          return this.problem(i, 'paymentMethod', splitError(this.parts.value));
         if (Math.abs(f.advancePercent.value + f.balancePercent.value - 100) > 0.001)
           return this.problem(i, 'advancePercent', 'Advance and balance percentages must total 100%.');
         if (f.paymentMethod.value === 'advance-tt' && f.advancePercent.value !== 100)

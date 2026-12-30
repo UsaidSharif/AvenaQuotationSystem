@@ -6,7 +6,13 @@ export type DocumentStatus = 'Draft' | 'Final';
 export type ContainerType = "20' Dry FCL" | "40' Dry FCL" | 'LCL';
 export type ProfitMethod = 'margin' | 'markup';
 export type CommissionMethod = 'none' | 'invoice-percent' | 'usd-per-mt' | 'fixed-per-container';
-export type PaymentMethod = 'advance-tt' | 'tt' | 'lc-at-sight' | 'usance-lc' | 'cad' | 'dp' | 'da' | 'open-account' | 'custom';
+export type PaymentMethod = 'advance-tt' | 'tt' | 'lc-at-sight' | 'usance-lc' | 'cad' | 'dp' | 'da' | 'open-account' | 'custom' | 'split';
+export interface PaymentPart {
+  method: Exclude<PaymentMethod, 'custom' | 'split'>;
+  percent: number;
+  days: number;
+  trigger: string;
+}
 export type BrandingType = 'Plain / Generic' | 'Private Label' | 'OEM Packing';
 export type OuterPackType = 'Carton' | 'Master Bag' | 'None';
 export type VesselService = 'Direct Vessel' | 'Transshipment' | 'To Be Confirmed';
@@ -19,6 +25,8 @@ export interface BaseRecord {
 }
 
 export interface CompanyProfile extends BaseRecord {
+  logoImage?: string;
+  signatureImage?: string;
   legalName: string;
   tradingName: string;
   tagline: string;
@@ -190,6 +198,7 @@ export interface CommissionAgent extends BaseRecord {
 }
 
 export interface QuotationInput {
+  paymentParts?: PaymentPart[];
   quoteDate: string;
   validityDays: number;
   buyerId: string;
@@ -285,6 +294,9 @@ export interface QuotationDocumentDetails {
   packingListStatus: DocumentStatus;
   purchaseOrderRef: string;
   billOfLadingNumber: string;
+  shippingMarks?: string;
+  transportMode?: string;
+  shipmentDate?: string;
   vesselName: string;
   voyageNumber: string;
   containerNumbers: string;
@@ -364,6 +376,9 @@ export interface QuotationSnapshots {
 }
 
 export interface QuotationRecord extends BaseRecord {
+  order?: { number: string; createdAt: string; buyerReference: string; tracking?: import('../services/order-tracking').Tracking };
+  frozen?: Partial<Record<Exclude<PrintableDocumentType, 'quotation'>, QuotationRecord>>;
+  documentHistory?: { action: string; file: string; at: string }[];
   quoteNumber: string;
   status: QuoteStatus;
   isLocked?: boolean;

@@ -1,7 +1,7 @@
 import { Injectable, WritableSignal, computed, inject, signal } from '@angular/core';
 import {
   AppSettings, BackupBundle, Buyer, CommissionAgent, CompanyProfile, LogisticsRate,
-  PackagingOption, Product, QuotationInput, QuotationRecord, SupplierPrice,
+  PackagingOption, PrintableDocumentType, Product, QuotationInput, QuotationRecord, SupplierPrice,
 } from '../models/domain.models';
 import {
   demoAgents, demoBuyers, demoCompany, demoLogistics, demoPackaging,
@@ -10,9 +10,12 @@ import {
 import { createDefaultQuotationDocument } from '../data/quotation-document.defaults';
 import { revisionKey, validateBundle } from './bundle-validation';
 import { LocalFileDataService } from './local-file-data.service';
+import { Tracking, localDay, numberLoads, orderSummary, partialAllowed, shipmentStatus, trackingError } from './order-tracking';
+import { issueShipment, shipmentCopy, ShippingDocument } from './shipment-documents';
 import { createId, nowIso } from '../../shared/utils/ids';
 import { inferPaymentMethod } from '../../shared/utils/commercial-terms';
-import { deriveDocumentNumber } from '../../shared/utils/document-identifiers';
+import { QuotationValidationService } from './quotation-validation.service';
+import { deriveDocumentNumber, docFields, linkedTypes, freezeDocument, pdfName } from '../../shared/utils/document-identifiers';
 import { QUOTATION_CALCULATION_VERSION, QuotationCalculatorService } from './quotation-calculator.service';
 
 function normalizeProduct(item: Product): Product {
@@ -96,6 +99,7 @@ function sortByUpdatedAt<T extends { updatedAt: string }>(items: T[]): T[] {
 
 @Injectable({ providedIn: 'root' })
 export class AppStoreService {
+  private readonly validator = inject(QuotationValidationService);
   private readonly file = inject(LocalFileDataService);
   private readonly calculator = inject(QuotationCalculatorService);
 
@@ -247,15 +251,134 @@ export class AppStoreService {
       updatedAt: timestamp,
     };
 
+    record.documentHistory = [...(existing?.documentHistory ?? [])];
+    record.frozen = { ...existing?.frozen };
+    record.document = { ...record.document };
+    for (const type of linkedTypes) {
+      const [number,date,status] = docFields[type];
+      if (existing?.document[status] === 'Final') {
+        record.frozen[type] ??= freezeDocument(existing);
+        record.document[status] = 'Final';
+        record.document[number] = existing.document[number];
+        record.document[date] = existing.document[date];
+      } else if (record.document[status] === 'Final') {
+        this.issue(record,type);
+      }
+    }
+    if (shouldLock) record.documentHistory.unshift({ action:'Finalized', file:pdfName(record,'quotation'), at:timestamp });
     this.quotations.set(sortByUpdatedAt([record, ...previous.filter(item => item.id !== record.id)]));
     try { await this.persist(); }
     catch (error) { this.quotations.set(previous); throw error; }
   }
 
+  private issue(record: QuotationRecord, type: Exclude<PrintableDocumentType,'quotation'>): void {
+    const errors = this.validator.errors(record,type);
+    if (errors.length) throw new Error(type + ' cannot be finalized. ' + errors[0].message);
+    record.frozen![type] = freezeDocument(record);
+    record.documentHistory!.unshift({ action:'Finalized', file:pdfName(record,type), at:nowIso() });
+  }
+
+  async documentAction(id: string, type: PrintableDocumentType, finalize: boolean): Promise<void> {
+    const previous = this.quotations();
+    const current = this.findQuotation(id);
+    if (!current) throw new Error('Quotation not found.');
+    const record = { ...current, document: {...current.document}, frozen: {...current.frozen},
+      documentHistory: [...(current.documentHistory ?? [])] };
+    if (finalize) {
+      if (type === 'quotation' || record.document[docFields[type][2]] === 'Final') throw new Error('Document is locked.');
+      record.document[docFields[type][2]] = 'Final';
+      this.issue(record,type);
+    } else {
+      const printed = type === 'quotation' ? record : record.frozen[type] ?? record;
+      record.documentHistory.unshift({action:'Print requested',file:pdfName(printed,type),at:nowIso()});
+    }
+    await this.saveDocumentChange(record);
+  }
+
+  private async saveDocumentChange(record: QuotationRecord): Promise<void> {
+    this.requireDataFile();
+    const bundle = this.exportBundle();
+    bundle.quotations = bundle.quotations.map(q => q.id === record.id ? record : q);
+    await this.file.writeCurrent(bundle);
+    this.quotations.update(quotes => quotes.map(q => q.id === record.id ? record : q));
+  }
+
+  async convertToOrder(id: string, buyerReference: string): Promise<void> {
+    const previous = this.quotations();
+    const quote = this.findQuotation(id);
+    if (!quote || quote.document.documentStatus !== 'Final' || quote.status !== 'Accepted') {
+      throw new Error('Only accepted final quotations can be converted.');
+    }
+    if (previous.some(q => q.quoteNumber.trim().toUpperCase() === quote.quoteNumber.trim().toUpperCase() && q.order)) throw new Error('An order already exists for this quotation.');
+    const order = { number: 'SO-' + quote.quoteNumber, createdAt: nowIso(), buyerReference: buyerReference.trim() };
+    await this.saveDocumentChange({ ...quote, order });
+  }
+
+  async shipmentAction(id:string, shipmentId:string, type:ShippingDocument, finalize:boolean) {
+    const source = this.findQuotation(id);
+    if (!source?.order?.tracking) throw new Error('Order not found.');
+    const q = structuredClone(source);
+    const t = q.order!.tracking!;
+    if (finalize) issueShipment(q,shipmentId,type,localDay());
+    const copy = shipmentCopy(q,shipmentId,type);
+    if (!copy) throw new Error('Shipment not found.');
+    if (!finalize && t.stage==='Cancelled' && copy.document[docFields[type][2]] !== 'Final')
+      throw new Error('Cancelled orders cannot issue new documents.');
+    const errors = this.validator.errors(copy,type);
+    if (errors.length) throw new Error(errors[0].message);
+    const action = finalize ? 'Finalized' : 'Print requested';
+    const file = pdfName(copy,type);
+    const at = nowIso();
+    (q.documentHistory ??= []).unshift({action,file,at});
+    t.history.unshift({at,text:action+' · '+file});
+    await this.saveDocumentChange(q);
+  }
+
+  async updateOrder(id: string, reference: string, changes: Tracking): Promise<void> {
+    const quote = this.findQuotation(id);
+    if (!quote?.order) throw new Error('Order not found.');
+    const tracking = structuredClone(changes);
+    numberLoads(tracking);
+    const total = quote.calculation.loading.totalNetMt;
+    const day = localDay();
+    const error = trackingError(tracking,total,partialAllowed(quote.document.partialShipment),day);
+    if (error) throw new Error(error);
+    const before = quote.order.tracking;
+    const events: string[] = [];
+    if (reference.trim() !== quote.order.buyerReference) events.push('Buyer PO ' + (reference.trim() || 'cleared'));
+    if ((before?.stage ?? 'Confirmed') !== tracking.stage) events.push(tracking.stage);
+    if ((before?.due ?? '') !== tracking.due) events.push('Delivery target ' + (tracking.due || 'cleared'));
+    if ((before?.notes ?? '') !== tracking.notes) events.push('Order notes updated');
+    for (const [i,s] of tracking.shipments.entries()) {
+      const old = before?.shipments.find(item => item.id === s.id);
+      if (JSON.stringify(old) !== JSON.stringify(s)) {
+          events.push('Shipment ' + s.serial + ' · ' + (s.booking || s.containers || s.carrier || 'Load') + ' · ' +
+          s.quantity + ' MT · ' + shipmentStatus(s) + ' ' + (s.delivered || s.arrived || s.departed || s.eta || ''));
+      }
+    }
+    for (const old of before?.shipments ?? []) {
+      const current = tracking.shipments.find(s => s.id === old.id);
+      if (old.issued && (!current || old.serial !== current.serial || current.quantity !== old.quantity ||
+        JSON.stringify(current.issued) !== JSON.stringify(old.issued))) throw new Error('Issued shipment documents and their quantity are locked.');
+      if (old.departed && tracking.stage === 'Cancelled') throw new Error('An order with dispatched goods cannot be cancelled.');
+      if (tracking.shipments.some(s => s.id === old.id)) continue;
+      if (old.departed) throw new Error('Dispatched shipments cannot be removed.');
+      events.push('Removed planned shipment · ' + old.quantity + ' MT');
+    }
+    if (!events.length) return;
+    const status = orderSummary(tracking,total,day).status;
+    tracking.history = [{at: nowIso(), text: events.join(' / ') + ' — ' + status}, ...(before?.history ?? [])];
+    await this.saveDocumentChange({...quote, order:{...quote.order, buyerReference:reference.trim(), tracking}});
+  }
+
+  hasFinalDocument(quote: QuotationRecord): boolean {
+    return this.isQuotationLocked(quote) || linkedTypes.some(type => quote.document[docFields[type][2]] === 'Final');
+  }
+
   async deleteQuotation(id: string): Promise<void> {
     const quote = this.findQuotation(id);
-    if (quote && this.isQuotationLocked(quote)) {
-      throw new Error('Final quotations are locked and cannot be deleted. Keep the revision for audit history.');
+    if (quote && this.hasFinalDocument(quote)) {
+      throw new Error('Quotations with final documents cannot be deleted. Keep the revision for audit history.');
     }
     const previous = this.quotations();
     this.quotations.set(previous.filter(item => item.id !== id));

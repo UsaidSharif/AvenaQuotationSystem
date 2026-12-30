@@ -34,3 +34,10 @@
 .mill-values { display: grid; grid-template-columns: repeat(auto-fit,minmax(115px,1fr)); gap: 12px; font-weight: 700; }
 .mill-values small { font-weight: 400; font-size: .76rem; }
 @media(max-width:650px) { .sourcing { padding: 12px; } .sourcing-heading .field { flex-basis: 100%; } }
+.split-payment { padding: 14px; background: #f5faf8; border: 1px solid var(--line); border-radius: 10px; gap: 12px; }
+.portion { display: grid; grid-template-columns: 1.6fr .75fr .85fr 1.5fr auto; gap: 8px; align-items: end; }
+.portion label { min-width: 0; display: grid; gap: 6px; }
+@media(max-width:1150px) { .portion { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+.payment-picker { display: flex; gap: 10px; flex-wrap: wrap; }
+.payment-picker select { flex: 1 1 230px; min-width: 0; }
+.payment-picker .button { flex: 1 0 auto; }

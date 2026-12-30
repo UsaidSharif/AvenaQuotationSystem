@@ -4,7 +4,7 @@ import { inferPaymentMethod, isLcPayment, paymentMethodLabel, paymentMethodOptio
 describe('commercial payment terms', () => {
   it('provides every supported structured payment method', () => {
     expect(paymentMethodOptions.map(option => option.value)).toEqual([
-      'advance-tt', 'tt', 'lc-at-sight', 'usance-lc', 'cad', 'dp', 'da', 'open-account', 'custom',
+      'advance-tt', 'tt', 'lc-at-sight', 'usance-lc', 'cad', 'dp', 'da', 'open-account', 'split', 'custom',
     ]);
   });
 

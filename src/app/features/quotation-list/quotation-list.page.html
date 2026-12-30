@@ -16,12 +16,12 @@
       <tbody>
         @for (quote of filtered(); track quote.id) {
           <tr>
-            <td><strong>{{ quote.quoteNumber }}</strong> <span class="revision-badge">Rev {{ quote.document.revisionNo }}</span>@if (store.isQuotationLocked(quote)) { <span class="lock-badge">🔒 Final</span> }<br><small>{{ quote.input.quoteDate | date:'dd MMM yyyy' }}</small></td>
+            <td>@if (quote.order) { <a class="badge success" [routerLink]="['/orders',quote.id]">{{ quote.order.number }}</a><br> }<strong>{{ quote.quoteNumber }}</strong> <span class="revision-badge">Rev {{ quote.document.revisionNo }}</span>@if (store.isQuotationLocked(quote)) { <span class="lock-badge">🔒 Final</span> }<br><small>{{ quote.input.quoteDate | date:'dd MMM yyyy' }}</small></td>
             <td><strong>{{ quote.snapshots.buyer.companyName }}</strong><br><small>{{ quote.snapshots.product.variety }} {{ quote.snapshots.product.process }} — {{ quote.snapshots.buyer.country }}</small></td>
             <td>{{ quote.input.containers }} × {{ quote.input.containerType }}<br><small>{{ quote.calculation.loading.totalNetMt }} MT · {{ quote.input.tradeTerm }}</small></td>
             <td><strong>{{ quote.calculation.quotedPriceUsdPerMt | currency:'USD' }}/MT</strong><br><small>Total {{ quote.calculation.invoiceTotalUsd | currency:'USD':'symbol':'1.0-0' }}</small></td>
             <td><select class="status-select" [ngModel]="quote.status" (ngModelChange)="changeStatus(quote.id, $event)"><option>Draft</option><option>Sent</option><option>Under Negotiation</option><option>Accepted</option><option>Rejected</option><option>Expired</option></select></td>
-            <td><div class="row-actions"><a class="button compact" [routerLink]="['/quotes', quote.id, 'print']">Preview</a><a class="button compact" [routerLink]="['/quotes', quote.id, 'edit']">{{ store.isQuotationLocked(quote) ? 'New revision' : 'Edit' }}</a><button class="button compact" type="button" (click)="duplicate(quote.id)">Duplicate</button>@if (!store.isQuotationLocked(quote)) { <button class="button compact danger" type="button" (click)="remove(quote.id)">Delete</button> }</div></td>
+            <td><div class="row-actions"><a class="button compact" [routerLink]="['/quotes', quote.id, 'print']">Preview</a><a class="button compact" [routerLink]="['/quotes', quote.id, 'edit']">{{ store.isQuotationLocked(quote) ? 'New revision' : 'Edit' }}</a><button class="button compact" type="button" (click)="duplicate(quote.id)">Duplicate</button>@if (!store.hasFinalDocument(quote)) { <button class="button compact danger" type="button" (click)="remove(quote.id)">Delete</button> }</div></td>
           </tr>
         }
       </tbody>

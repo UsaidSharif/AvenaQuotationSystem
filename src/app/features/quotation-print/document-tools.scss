@@ -1,0 +1,12 @@
+.document-tools { max-width:210mm; margin:0 auto 14px; border:1px solid var(--line); border-radius:12px; background:white; padding:14px; font-size:.88rem; overflow-wrap:anywhere; }
+.file-line { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }
+.document-tools small { display:block; color:#546c65; margin:4px 0; }
+.document-tools details { margin-top:12px; }
+.document-tools summary { cursor:pointer; font-weight:650; }
+.document-tools select { margin:10px 0; padding:6px; }
+.document-tools table { min-width:420px; }
+.changed td { background:#fff4d5; }
+.proforma-page { position:relative; }
+.draft-copy::after { content:"DRAFT"; position:absolute; top:48%; left:50%; transform:translate(-50%,-50%) rotate(-32deg); color:rgba(60,89,81,.13); font:900 clamp(48px,13vw,94pt) Arial; letter-spacing:.09em; z-index:2; pointer-events:none; print-color-adjust:exact; }
+.signed-image { display:block; width:32mm; height:11mm; object-fit:contain; margin:auto; }
+@media print { .blocked-copy { display:none !important; } .draft-copy::after { font-size:94pt; } }

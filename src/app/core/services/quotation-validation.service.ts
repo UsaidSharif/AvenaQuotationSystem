@@ -1,6 +1,7 @@
 import { Injectable } from '@angular/core';
+import { localDay } from './order-tracking';
 import { PrintableDocumentType, QuotationRecord } from '../models/domain.models';
-import { isLcPayment } from '../../shared/utils/commercial-terms';
+import { isLcPayment, splitError } from '../../shared/utils/commercial-terms';
 import { documentDate, documentNumber, documentStatus } from '../../shared/utils/document-identifiers';
 import { QUOTATION_CALCULATION_VERSION } from './quotation-calculator.service';
 
@@ -22,6 +23,8 @@ export class QuotationValidationService {
     if (type === 'quotation') return this.validateQuotation(record);
     if (type === 'proforma') {
       const quotationIssues = this.validateQuotation(record).filter(item => item.code !== 'draft-status');
+      if (!record.snapshots.buyer.address?.trim()) quotationIssues.push({ code:'buyer-address',level:documentStatus(record,type)==='Final'?'error':'warning',message:'Enter the buyer address for the pro forma invoice.' });
+      if (documentDate(record,type) > this.expiryDate(record)) quotationIssues.push({code:'pi-expired',level:'warning',message:'The pro forma date falls after the quotation validity period. Reconfirm pricing and validity.'});
       return this.addDocumentControls(record, type, quotationIssues);
     }
     return this.validateTransactionDocument(record, type);
@@ -107,7 +110,9 @@ export class QuotationValidationService {
     if (['usance-lc', 'da', 'open-account'].includes(record.input.paymentMethod) && record.input.paymentTenorDays <= 0) {
       add('payment-tenor', 'error', 'Usance LC, D/A and Open Account require a payment tenor in days.');
     }
-    if (isLcPayment(record.input.paymentMethod) && (!document.lcGoverningRules?.trim() || document.lcGoverningRules === 'N/A')) {
+    const split = record.input.paymentMethod === 'split';
+    if (split && splitError(record.input.paymentParts)) add('payment-parts','error',splitError(record.input.paymentParts));
+    if ((isLcPayment(record.input.paymentMethod) || (split && record.input.paymentParts?.some(p => isLcPayment(p.method)))) && (!document.lcGoverningRules?.trim() || document.lcGoverningRules === 'N/A')) {
       add('lc-rules', 'error', 'LC payment requires governing rules and LC controls.');
     }
     if (document.vesselService === 'Direct Vessel' && !/^not allowed$/i.test(document.transshipment.trim())) {
@@ -190,6 +195,12 @@ export class QuotationValidationService {
     return issues;
   }
 
+  private expiryDate(record: QuotationRecord): string {
+    const date = new Date(record.input.quoteDate);
+    date.setUTCDate(date.getUTCDate() + record.input.validityDays);
+    return Number.isFinite(date.getTime()) ? date.toISOString().slice(0,10) : '';
+  }
+
   private validateTransactionDocument(
     record: QuotationRecord,
     type: Exclude<PrintableDocumentType, 'quotation' | 'proforma'>,
@@ -208,6 +219,29 @@ export class QuotationValidationService {
     const label = this.documentLabel(type);
 
     this.addDocumentControls(record, type, issues);
+    if (type !== 'packing-list' && record.input.paymentMethod === 'split' && splitError(record.input.paymentParts)) {
+      add('payment-parts','error',splitError(record.input.paymentParts));
+    }
+    if (type === 'packing-list' || type === 'commercial-invoice') {
+      const loads = record.order?.tracking?.shipments ?? [];
+      if (loads.length > 1 || (loads.length === 1 && loads[0].quantity !== calc.loading.totalNetMt)) {
+        add('partial-load','error','This document covers the full order. Prepare separate documents for each partial shipment.');
+      }
+      if (loads.length === 1) {
+        const load = loads[0];
+        const fields = [[load.bill,document.billOfLadingNumber],[load.containers,document.containerNumbers],
+          [load.seals,document.sealNumber],[load.vessel,document.vesselName],[load.voyage,document.voyageNumber],
+          [load.departed,document.shipmentDate],[load.carrier,logistics.shippingLine]];
+        if (fields.some(([actual,printed]) => actual && actual.trim() !== printed?.trim())) {
+          add('shipment-mismatch','warning','Tracking differs from the document. Verify carrier, shipping date, vessel, B/L, container and seal before issue.');
+        }
+      }
+      if (document.shipmentDate && (document.shipmentDate > localDay() || document.shipmentDate < document.stuffingDate)) {
+        add('shipment-date','error','Actual shipment date cannot precede stuffing or be in the future.');
+      }
+      if (record.order?.buyerReference && record.order.buyerReference !== document.purchaseOrderRef)
+        add('order-po','warning','The order PO differs from the printed PO. Confirm the buyer reference before issue.');
+    }
     if (!company.legalName?.trim()) add('seller-company', 'error', 'Seller company name is missing.');
     if (!company.address?.trim()) add('seller-address', 'error', 'Seller address is missing.');
     if (!company.authorizedSignatory?.trim()) add('authorized-signatory', 'error', 'Authorized signatory is missing.');
@@ -244,6 +278,11 @@ export class QuotationValidationService {
     }
 
     if (type === 'packing-list') {
+      if (!document.shippingMarks?.trim() || !document.transportMode?.trim() || !logistics.shippingLine?.trim() || !document.shipmentDate)
+        add('packing-information','warning','Confirm marks, transport mode, carrier and shipment date against the actual consignment.');
+      if (record.input.containers === 1 && record.input.containerType !== 'LCL' && document.verifiedGrossMassKg > 0 &&
+          document.verifiedGrossMassKg <= calc.loading.totalNetKg + calc.loading.totalPackagingTareKg)
+        add('vgm-too-low','error','Packed container VGM must include container tare as well as the gross cargo weight.');
       if (!record.snapshots.packaging.description?.trim()) add('packing-description', 'error', 'Packing description is missing.');
       if (calc.loading.totalBags <= 0) add('package-count', 'error', 'Package / bag count must be greater than zero.');
       if (calc.loading.totalPackagingTareKg < 0) add('tare-weight', 'error', 'Tare weight cannot be negative.');
@@ -275,6 +314,15 @@ export class QuotationValidationService {
     };
     const label = this.documentLabel(type);
     if (!documentNumber(record, type).trim()) add(`${type}-number`, 'error', `${label} number is missing.`);
+    if (type === 'proforma' && !record.snapshots.company.address?.trim()) add('seller-address','error','Seller address is missing.');
+    if (type === 'proforma' || type === 'commercial-invoice') {
+      const company = record.snapshots.company;
+      if (!company.bankName?.trim() || !company.accountIban?.trim() || !company.swiftCode?.trim())
+        add('bank-instructions','warning','Bank details are incomplete. Confirm payment instructions independently before issue.');
+      if (isLcPayment(record.input.paymentMethod) || record.input.paymentParts?.some(p => isLcPayment(p.method)))
+        add('lc-check','warning','Check the beneficiary, applicant, currency, description, amounts and dates against the actual letter of credit.');
+    }
+    if (type === 'sales-contract') add('contract-review','warning','Confirm the applicable law, dispute process, inspection, claims and agreed attachments with both parties.');
     if (!documentDate(record, type)) add(`${type}-date`, 'error', `${label} date is missing.`);
     if (documentStatus(record, type) === 'Draft') {
       add(`${type}-draft-status`, 'warning', `${label} status is Draft. The printed document will be visibly identified as a draft.`);

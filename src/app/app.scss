@@ -1,5 +1,6 @@
 .app-shell { min-height: 100vh; }
 .sidebar {
+  overflow-y: auto;
   position: fixed; inset: 0 auto 0 0; width: 250px; z-index: 20;
   background: linear-gradient(180deg, #123b35 0%, #0d2c28 100%); color: #fff;
   display: flex; flex-direction: column; padding: 20px 14px;

@@ -1,0 +1,37 @@
+<header class="page-heading">
+  <div><h1>Orders &amp; shipments</h1><p>Track production, departures and deliveries from accepted quotations.</p></div>
+  <a class="button" routerLink="/quotes">View quotations</a>
+</header>
+<div class="grid">
+  @if (eligible().length) {
+    <details class="card card-body">
+      <summary>Ready to convert ({{ eligible().length }})</summary>
+      @for (q of eligible(); track q.id) {
+        <p><a [routerLink]="['/quotes',q.id,'print']">{{ q.quoteNumber }} · Rev {{ q.document.revisionNo }} · {{ q.snapshots.buyer.companyName }}</a> — Open preview to convert to a sales order.</p>
+      }
+    </details>
+  }
+  <div class="card card-body grid">
+    <div class="field"><label for="search">Search orders and shipments</label>
+      <input id="search" type="search" placeholder="Order, buyer, PO, vessel, container or B/L" (input)="search.set($any($event.target).value)"></div>
+    <div class="actions">@for (group of groups(); track group[0]) {
+      <button class="button compact" [class.primary]="filter()===group[0]" [attr.aria-pressed]="filter()===group[0]" (click)="filter.set(group[0])">{{ group[0] }} ({{ group[1].length }})</button>
+    }</div>
+  </div>
+  @for (r of groups().get(filter()); track r.q.id) {
+    <a class="card card-body order-row" [routerLink]="['/orders',r.q.id]">
+      <div><strong>{{ r.order.number }}</strong><b>{{ r.q.snapshots.buyer.companyName }}</b>
+        <small>PO {{ r.order.buyerReference || 'pending' }} · {{ r.q.snapshots.product.variety }}</small></div>
+      <div><b>{{ r.q.calculation.invoiceTotalUsd | currency:'USD':'code' }}</b>
+        <span>{{ r.delivered }} / {{ r.total }} MT delivered</span>
+        <progress [value]="r.delivered" [max]="r.total" aria-label="Delivered quantity"></progress></div>
+      <div><span><span class="badge" [class.success]="r.status==='Delivered'">{{ r.status }}</span>
+        @if(r.late){ <span class="badge danger">Overdue</span> }</span>
+        <span>{{ r.order.tracking?.shipments?.length || 0 }} {{ r.order.tracking?.shipments?.length === 1 ? 'shipment' : 'shipments' }} · {{ r.q.snapshots.logistics.portOfDischarge }}</span>
+        <small>Delivery target {{ (r.order.tracking?.due | date) || 'not set' }}</small></div>
+    </a>
+  } @empty {
+    <div class="card empty-state">@if(rows().length){No matching orders. Try another search or filter.}
+      @else {<h2>No orders yet</h2>Mark a Final quotation as Accepted, open Preview and select <b>Convert to sales order</b>.}</div>
+  }
+</div>

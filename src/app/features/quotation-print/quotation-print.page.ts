@@ -1,10 +1,12 @@
 import { CurrencyPipe, DatePipe, DecimalPipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { PrintableDocumentType, QuotationRecord } from '../../core/models/domain.models';
 import { AppStoreService } from '../../core/services/app-store.service';
 import { QuotationValidationService } from '../../core/services/quotation-validation.service';
+import { isShippingDocument, shipmentCopy } from '../../core/services/shipment-documents';
 import {
+  pdfName,
   documentDate as resolveDocumentDate,
   documentNumber as resolveDocumentNumber,
   documentStatus as resolveDocumentStatus,
@@ -13,18 +15,56 @@ import {
 @Component({
   imports: [RouterLink, CurrencyPipe, DatePipe, DecimalPipe],
   templateUrl: './quotation-print.page.html',
-  styleUrl: './quotation-print.page.scss',
+  styleUrls: ['./quotation-print.page.scss', './document-tools.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class QuotationPrintPage implements OnInit {
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
   readonly store = inject(AppStoreService);
   private readonly validator = inject(QuotationValidationService);
-  readonly quote = signal<QuotationRecord | null>(null);
+  readonly id = this.route.snapshot.paramMap.get('id') ?? '';
+  readonly shipmentId = this.route.snapshot.paramMap.get('shipmentId');
+  readonly source = computed(() => this.store.findQuotation(this.id));
+  readonly shipment = computed(() => this.source()?.order?.tracking?.shipments.find(s=>s.id===this.shipmentId));
+  readonly quote = computed(() => {
+    const type = this.documentType();
+    const source = this.source();
+    if (this.shipmentId) return source && isShippingDocument(type) ? shipmentCopy(source,this.shipmentId,type) : undefined;
+    return type === 'quotation' ? source : source?.frozen?.[type] ?? source;
+  });
+  readonly working = signal(false);
+  async convert(): Promise<void> {
+    const reference = prompt('Create a sales order from this accepted revision. Enter the buyer PO reference, or leave blank if pending.', this.source()?.document.purchaseOrderRef || '');
+    if (reference === null) return;
+    this.working.set(true);
+    try { await this.store.convertToOrder(this.id,reference); }
+    catch (error) { this.validationMessage.set(error instanceof Error ? error.message : 'Could not save order.'); }
+    finally { this.working.set(false); }
+  }
+  readonly signed = signal(false);
+  readonly filename = computed(() => this.quote() ? pdfName(this.quote()!,this.documentType()) : '');
+  readonly compareId = signal('');
+  readonly revisions = computed(() => this.store.quotations().filter(q => q.id !== this.id && q.quoteNumber === this.source()?.quoteNumber));
+  readonly comparison = computed(() => this.revisions().find(q => q.id === this.compareId()));
   readonly documentType = signal<PrintableDocumentType>('quotation');
   readonly validationIssues = computed(() => {
     const record = this.quote();
-    return record ? this.validator.validateForDocument(record, this.documentType()) : [];
+    if (!record) return [];
+    const issues = this.validator.validateForDocument(record, this.documentType());
+    if (this.shipmentId && this.documentStatus(record)==='Draft') {
+      const bags = record.calculation.loading.totalNetKg / record.snapshots.packaging.retailBagKg;
+      if (this.documentType()==='packing-list' && Math.abs(bags-Math.round(bags))>1e-7)
+        issues.push({code:'part-bag',level:'warning',message:'Quantity does not fill an exact number of bags. Check the rounded-up count and actual weights before issue.'});
+      if (this.source()?.order?.tracking?.stage==='Cancelled')
+        issues.push({code:'cancelled',level:'error',message:'This order is cancelled. Only final copies can be printed.'});
+      const s = this.shipment();
+      const other = s?.issued?.invoice ?? s?.issued?.packing;
+      if (s && other && (['bill','vessel','voyage','containers','seals','departed','carrier','mode'] as const)
+        .some(k => other[k] && other[k] !== s[k]))
+        issues.push({code:'pair',level:'warning',message:'Shipping details differ from the other final document. Verify both copies before issue.'});
+    }
+    return issues;
   });
   readonly validationErrors = computed(() => this.validationIssues().filter(item => item.level === 'error'));
   readonly validationWarnings = computed(() => this.validationIssues().filter(item => item.level === 'warning'));
@@ -34,11 +74,20 @@ export class QuotationPrintPage implements OnInit {
   readonly recalculationError = signal('');
 
   ngOnInit(): void {
-    const id = this.route.snapshot.paramMap.get('id') ?? '';
-    this.quote.set(this.store.findQuotation(id) ?? null);
+    this.compareId.set(this.revisions()[0]?.id ?? '');
+    const type = this.route.snapshot.queryParamMap.get('document');
+    if (this.shipmentId) {
+      this.setDocument(type==='packing-list' ? type : 'commercial-invoice');
+      return;
+    }
+    if (type === 'proforma' || type === 'commercial-invoice' || type === 'sales-contract' || type === 'packing-list') this.setDocument(type);
   }
 
   setDocument(type: PrintableDocumentType): void {
+    if (this.working()) return;
+    if (this.shipmentId && this.route.snapshot.queryParamMap.get('document') !== type)
+      void this.router.navigate([], {relativeTo:this.route,queryParams:{document:type},replaceUrl:true});
+    this.signed.set(false);
     this.documentType.set(type);
     this.validationMessage.set('');
   }
@@ -50,8 +99,7 @@ export class QuotationPrintPage implements OnInit {
     this.recalculationMessage.set('');
     this.recalculationError.set('');
     try {
-      const updated = await this.store.recalculateDraftQuotation(current.id);
-      this.quote.set(updated);
+      await this.store.recalculateDraftQuotation(current.id);
       this.recalculationMessage.set('Draft recalculated with current rules and saved to the data file.');
     } catch (error: unknown) {
       this.recalculationError.set(error instanceof Error ? error.message : 'The Draft could not be recalculated.');
@@ -59,15 +107,26 @@ export class QuotationPrintPage implements OnInit {
       this.recalculating.set(false);
     }
   }
-  print(): void {
-    const errors = this.validationErrors();
-    if (errors.length) {
-      this.validationMessage.set(`PDF blocked: resolve ${errors.length} critical check${errors.length === 1 ? '' : 's'} first.`);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
+  async documentAction(finalize: boolean): Promise<void> {
+    if (this.working() || !this.quote() || this.validationErrors().length) return;
+    if (finalize && !confirm('Lock ' + this.documentNumber(this.quote()!) + ' as Final? ' +
+      (this.shipmentId ? 'This copy and the shipment quantity will be locked.' : 'Future edits require a new quotation revision.'))) return;
+    this.working.set(true);
     this.validationMessage.set('');
-    window.print();
+    try {
+      const type = this.documentType();
+      if (this.shipmentId && isShippingDocument(type)) await this.store.shipmentAction(this.id,this.shipmentId,type,finalize);
+      else await this.store.documentAction(this.id,type,finalize);
+      if (!finalize) {
+        const previous = document.title;
+        try {
+          document.title = this.filename().replace(/\.pdf$/, '');
+          window.print();
+        } finally { document.title = previous; }
+      }
+    } catch (error) {
+      this.validationMessage.set(error instanceof Error ? error.message : 'Document action failed.');
+    } finally { this.working.set(false); }
   }
 
   unitPrice(record: QuotationRecord): number {
@@ -120,11 +179,8 @@ export class QuotationPrintPage implements OnInit {
   incotermText(record: QuotationRecord): string {
     if (record.input.tradeTerm === 'LOCAL') return `Local Delivery — ${record.document.incotermNamedPlace || record.snapshots.logistics.portOfDischarge}`;
     const place = record.document.incotermNamedPlace || this.fallbackNamedPlace(record);
-    if (record.input.tradeTerm === 'CNF') return `CNF ${place} — commercial shorthand; CFR cost basis`;
-    const carrierNote = ['FOB', 'CFR', 'CIF', 'DAP', 'DDP'].includes(record.input.tradeTerm)
-      ? ' (Subject to approval from shipping line)'
-      : '';
-    return `${record.input.tradeTerm} ${place} - Incoterms 2020${carrierNote}`;
+    if (record.input.tradeTerm === 'CNF') return `CNF ${place} (commercial shorthand, CFR cost basis)`;
+    return `${record.input.tradeTerm} ${place} — Incoterms® 2020`;
   }
 
   shipmentPlan(record: QuotationRecord): string {
@@ -180,6 +236,13 @@ export class QuotationPrintPage implements OnInit {
   percent(value: number | null, suffix = ' maximum'): string {
     if (value == null) return 'Not specified';
     return `${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}%${suffix}`;
+  }
+
+  contractAcceptance(value: string): string[] {
+    return this.splitTerms(value).map(term =>
+      term === 'Quotation status: This document is an offer and does not by itself constitute a final sales contract.'
+        ? 'Quotation status: The referenced quotation was an offer. This sales contract records the agreed terms.'
+        : term);
   }
 
   splitTerms(value: string): string[] {

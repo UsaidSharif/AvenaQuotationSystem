@@ -221,6 +221,15 @@ function numericLeaves(value: unknown): number[] {
 
 describe('QuotationCalculatorService', () => {
   const calculator = new QuotationCalculatorService();
+  it('finances each deferred portion for its own tenor', () => {
+    const result = calculator.calculate(input({ paymentMethod: 'split', advancePercent: 20, balancePercent: 80,
+      paymentFinancingAnnualPercent: 12, paymentParts: [
+        {method:'advance-tt', percent:20, days:0, trigger:'Before production'},
+        {method:'usance-lc', percent:70, days:90, trigger:'From shipment'},
+        {method:'tt', percent:10, days:30, trigger:'From shipment'},
+      ] }), lookups());
+    expect(result.costs.paymentFinancingUsd).toBeCloseTo(result.costs.fobCostUsd * 0.12 * 66 / 365, 9);
+  });
 
   describe('reverse costing and supplier comparison', () => {
     it.each(['LOCAL','EXW','FCA','FOB','CFR','CNF','CIF','DAP','DDP'] as TradeTerm[])('finds the last affordable paisa for %s', tradeTerm => {

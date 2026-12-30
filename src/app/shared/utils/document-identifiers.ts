@@ -44,3 +44,21 @@ export function documentStatus(record: QuotationRecord, type: PrintableDocumentT
     'packing-list': record.document.packingListStatus,
   }[type] || 'Draft');
 }
+
+export const linkedTypes = ['proforma','sales-contract','commercial-invoice','packing-list'] as const;
+export const docFields = {
+  proforma: ['proformaInvoiceNumber','proformaInvoiceDate','proformaInvoiceStatus'],
+  'sales-contract': ['salesContractNumber','salesContractDate','salesContractStatus'],
+  'commercial-invoice': ['commercialInvoiceNumber','commercialInvoiceDate','commercialInvoiceStatus'],
+  'packing-list': ['packingListNumber','packingListDate','packingListStatus'],
+} as const;
+
+export function pdfName(q: QuotationRecord, type: PrintableDocumentType): string {
+  const parts = [documentNumber(q,type), 'Rev' + q.document.revisionNo, documentDate(q,type), documentStatus(q,type)];
+  return parts.map(part => part.replace(/[<>:"/\\|?*\u0000-\u001f]+/g, '-').trim().slice(0,80)).join('_') + '.pdf';
+}
+
+export function freezeDocument(record: QuotationRecord): QuotationRecord {
+  const { frozen, documentHistory, ...snapshot } = record;
+  return structuredClone(snapshot);
+}

@@ -1,0 +1,68 @@
+@if (quote; as q) {
+  @if(q.order; as order) {
+    <header class="page-heading">
+      <div><a routerLink="/orders">← Orders &amp; shipments</a><h1>{{ order.number }}</h1>
+        <p>{{ q.snapshots.buyer.companyName }} · {{ q.snapshots.product.variety }} · {{ q.input.tradeTerm }} · {{ q.snapshots.logistics.portOfLoading }} → {{ q.snapshots.logistics.portOfDischarge }}</p></div>
+      <a class="button" [routerLink]="['/quotes',q.id,'print']">View quotation &amp; documents</a>
+    </header>
+    <fieldset [disabled]="busy()" class="grid">
+      <section class="card">
+        <div class="card-header"><h2>Order details</h2><span class="badge">{{ summary.status }}</span>
+          @if(summary.late){<span class="badge danger">Overdue</span>}</div>
+        <div class="card-body form-grid">
+          <label class="field">Buyer PO<input [(ngModel)]="reference"></label>
+          <label class="field">Production stage<select [(ngModel)]="draft.stage">
+            @for(stage of stages;track stage){<option>{{ stage }}</option>}</select></label>
+          <label class="field">Delivery target<input type="date" [(ngModel)]="draft.due"></label>
+          <label class="field">Order notes<textarea [(ngModel)]="draft.notes"></textarea></label>
+          <small class="field full">Save the order to preview each shipment’s invoice and packing list. Final copies keep the details used at issue.</small>
+        </div>
+      </section>
+      <section class="card card-header"><div><h2>Shipments</h2>
+        <p>{{ summary.delivered }} / {{ total }} MT delivered · {{ summary.remaining }} MT unallocated</p>
+        <small>{{ partial ? 'Partial shipments allowed' : 'One full shipment required' }}</small></div>
+        <button class="button primary" (click)="add()" [disabled]="summary.closed || summary.remaining<=0 || (!partial && draft.shipments.length>0)">Add shipment</button>
+      </section>
+      @for(s of draft.shipments; track s.id; let i = $index){
+        <section class="card shipment">
+          <div class="card-header"><h3>Shipment {{ s.serial }}</h3><span class="badge">{{ status(s) }}</span>
+            @if(draft.stage!=='Cancelled' && delay(s,today)){<span class="badge danger">{{ delay(s,today) }}</span>}
+            @if(!s.departed && !s.issued){<button class="button compact danger" (click)="draft.shipments.splice(i,1)">Remove shipment</button>}
+          </div>
+          <div class="card-body form-grid three">
+            <label class="field">Quantity (MT)<input type="number" min="0" step="any" [(ngModel)]="s.quantity" [readonly]="!partial || !!s.issued"></label>
+            @for(f of fields;track f[0]){<label class="field">{{ f[1] }}<input [(ngModel)]="s[f[0]]"></label>}
+            @for(f of dates;track f[0]){<label class="field">{{ f[1] }}<input type="date" [(ngModel)]="s[f[0]]" [attr.max]="$index>=2 ? today : null"></label>}
+            <label class="field">Transport mode<input [(ngModel)]="s.mode"></label>
+            <label class="field">Shipping marks<input [(ngModel)]="s.marks"></label>
+            <label class="field">Stuffing date<input type="date" [(ngModel)]="s.stuffing"></label>
+            <label class="field">Verified gross mass (kg)<input type="number" min="0" step="any" [(ngModel)]="s.vgm"></label>
+            <label class="field full">Shipment notes<textarea [(ngModel)]="s.notes"></textarea></label>
+            <div class="field full">
+              <b>Shipment documents · {{ s.quantity }} MT</b>
+              @if(dirty || busy()){<small>Save order changes to open documents.</small>}
+              @else {
+                <div class="actions">
+                  <a class="button compact" [routerLink]="['/orders',id,'shipments',s.id]" [queryParams]="{document:'commercial-invoice'}">Commercial Invoice · {{ s.issued?.invoiceDate ? 'Final' : 'Draft' }}</a>
+                  <a class="button compact" [routerLink]="['/orders',id,'shipments',s.id]" [queryParams]="{document:'packing-list'}">Packing List · {{ s.issued?.packingDate ? 'Final' : 'Draft' }}</a>
+                </div>
+              }
+              @if(s.issued){<small>Quantity and PO are locked for this pair. Later tracking changes only appear on drafts.</small>}
+            </div>
+          </div>
+        </section>
+      }
+      <section class="card card-body"><h2>Order history</h2>
+        @for(e of draft.history;track $index){<p><small>{{ e.at | date:'medium' }}</small> · {{ e.text }}</p>}
+        <small>{{ order.createdAt | date:'medium' }} · Converted from {{ q.quoteNumber }} · Rev {{ q.document.revisionNo }}</small>
+      </section>
+      <footer class="actions" aria-live="polite">
+        @if(issue || error()){<span class="notice danger">{{ issue || error() }}</span>}
+        @else if(dirty){<small>Unsaved changes</small>} @else if(saved()){<span class="badge success">Order saved</span>}
+        <button class="button" [disabled]="!dirty" (click)="reset()">Discard changes</button>
+        <button class="button primary" [disabled]="!dirty || !!issue" (click)="save()">Save order</button>
+      </footer>
+    </fieldset>
+  }
+}
+@if(!quote?.order){<div class="empty-state"><h2>Order not found</h2><a routerLink="/orders">Return to orders</a></div>}

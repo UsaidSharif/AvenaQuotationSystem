@@ -1,4 +1,4 @@
-import { PaymentMethod, QuotationDocumentDetails, TradeTerm } from '../models/domain.models';
+import { PackagingOption, PaymentPart, PaymentMethod, QuotationDocumentDetails, TradeTerm } from '../models/domain.models';
 import { inferPaymentMethod, isLcPayment, paymentMethodLabel } from '../../shared/utils/commercial-terms';
 
 export function createDefaultQuotationDocument(
@@ -6,20 +6,26 @@ export function createDefaultQuotationDocument(
   shipmentDays = 10,
   tradeTerm: TradeTerm = 'FOB',
   structuredPaymentMethod?: PaymentMethod,
+  options?: { parts?: PaymentPart[]; packaging?: PackagingOption; currency: string; place: string; plan: string; sample?: string },
 ): QuotationDocumentDetails {
   const paymentMethod = structuredPaymentMethod ?? inferPaymentMethod(paymentTerms);
   const paymentLower = paymentTerms.toLowerCase();
-  const lcBased = isLcPayment(paymentMethod);
-  const advanceBased = paymentLower.includes('advance');
-  const isFullAdvance = paymentMethod === 'advance-tt';
-  const commencement = isFullAdvance
-    ? 'After receipt of 100% advance payment by TT, artwork approval and final shipping instructions'
-    : advanceBased
-      ? `After receipt of agreed advance payment (${paymentTerms}), artwork approval and final shipping instructions`
-      : `After fulfilment of agreed payment terms (${paymentTerms}), artwork approval and final shipping instructions`;
-  const latest = isFullAdvance
-    ? `Within ${shipmentDays} days after receiving advance payment`
-    : `Within ${shipmentDays} days after all commencement conditions are met`;
+  const lcBased = isLcPayment(paymentMethod) || options?.parts?.some(p => isLcPayment(p.method));
+  const pack = options?.packaging;
+  const branded = !pack || pack.brandingType !== 'Plain / Generic';
+  const outer = pack?.outerPackType === 'Carton' ? pack.bagsPerCarton + ' bags per carton'
+    : pack?.outerPackType === 'Master Bag' ? pack.bagsPerMasterBag + ' bags per master bag' : 'no outer pack';
+  const packing = pack ? [pack.description, pack.retailBagKg + ' kg ' + pack.bagType, outer, pack.brandingType,
+    branded ? 'written artwork approval required before printing' : 'standard marking without custom artwork'].join(', ') : '';
+  const requirements = [
+    paymentLower.includes('advance') ? 'receipt of the agreed advance' : '',
+    lcBased ? 'receipt of a workable LC' : '',
+    branded ? 'artwork approval' : '',
+    'final shipping instructions',
+  ].filter(Boolean);
+  const commencement = 'After ' + requirements.join(', ');
+  const latest = 'Within ' + shipmentDays + ' days after all commencement conditions are met';
+  const basis = [tradeTerm, options?.place].filter(Boolean).join(' ') + ' · ' + (options?.currency || 'USD') + ' per MT';
   const taxes = tradeTerm === 'LOCAL'
     ? 'As mutually agreed for local sale'
     : tradeTerm === 'DDP'
@@ -35,9 +41,9 @@ export function createDefaultQuotationDocument(
     documentStatus: 'Draft',
     quantityTolerancePercent: 5,
     incotermNamedPlace: '',
-    priceBasis: 'USD per MT based on stated quality, packing, quantity and shipment terms',
+    priceBasis: basis,
     finalInvoiceBasis: 'Based on actual shipped quantity within agreed tolerance',
-    shipmentPlan: '',
+    shipmentPlan: options?.plan || '',
     lcOpeningDeadline: lcBased ? 'As per agreed LC opening schedule' : 'N/A',
     partialShipment: 'Not Allowed',
     transshipment: 'Not Allowed',
@@ -65,10 +71,10 @@ export function createDefaultQuotationDocument(
     specialLegalization: 'N/A',
     buyerDocumentaryWording: 'N/A',
     finalShipmentInstructions: 'Required before production and booking',
-    standardDocumentsIncluded: 'Commercial Invoice | Packing List | Certificate of Origin | Phytosanitary Certificate | Fumigation Certificate | Full Set of Clean On-Board Bills of Lading',
-    additionalDocuments: 'Insurance Certificate | Weight & Quality Certificate | Inspection Certificate | Health Certificate | Laboratory Analysis Report | Halal Certificate | Chamber-Attested or Legalized Documents',
+    standardDocumentsIncluded: tradeTerm === 'LOCAL' ? 'Commercial Invoice | Packing List' : (tradeTerm === 'CIF' ? 'Insurance Certificate | ' : '') + 'Commercial Invoice | Packing List | Certificate of Origin | Phytosanitary Certificate | Fumigation Certificate | Full Set of Clean On-Board Bills of Lading',
+    additionalDocuments: (tradeTerm === 'CIF' || tradeTerm === 'LOCAL' ? '' : 'Insurance Certificate | ') + 'Weight & Quality Certificate | Inspection Certificate | Health Certificate | Laboratory Analysis Report | Halal Certificate | Chamber-Attested or Legalized Documents',
     commercialConditions: [
-      `Price basis: The quotation must state one selected trade term and one exact named place or port. ${tradeTerm === 'CNF' ? 'CNF is commercial shorthand costed on a CFR basis and is not labelled as an Incoterms 2020 rule.' : 'Official Incoterms are identified as Incoterms 2020.'} Prices are in USD per metric ton unless stated otherwise.`,
+      `Price basis: ${basis}. ${tradeTerm === 'LOCAL' ? 'Local delivery as agreed.' : tradeTerm === 'CNF' ? 'CNF is costed on a CFR basis.' : 'Incoterms 2020.'}`,
       'Offer scope: The unit price is based only on the quality, quantity, packing, marking, destination and shipment terms stated in the quotation and Annex A.',
       'Total value: The final invoice value will be based on actual shipped quantity within the agreed tolerance multiplied by the agreed unit price.',
       `Freight validity: ${freightIncluded ? 'As stated in Annex A and subject to carrier validity.' : 'N/A'}`,
@@ -78,19 +84,19 @@ export function createDefaultQuotationDocument(
     ].join('\n'),
     qualityPackingInspectionTerms: [
       'Quality: Product will be supplied according to the specifications stated in the quotation, Annex A and the final Proforma Invoice or sales contract.',
-      'Packaging: Bag material, size, printing, private-label or OEM artwork, marking, master-bag configuration and special packing requirements require written approval before production.',
+      packing ? 'Packaging: ' + packing + '.' : 'Packaging: Bag material, size, printing, private-label or OEM artwork, marking, master-bag configuration and special packing requirements require written approval before production.',
       'Inspection: Third-party inspection, laboratory testing, special certification, legalization or destination-specific registration must be agreed before order confirmation, including related charges.',
-      'Reference sample: N/A',
+      'Reference sample: ' + (options?.sample || 'N/A'),
     ].join('\n'),
     shipmentDocumentationTerms: [
-      `Shipment commencement: ${commencement}.`,
+      `Shipment commencement: ${commencement}. ${latest}. ${options?.plan || ''}`,
       'Schedule: ETD and ETA are estimates subject to production, port operations, carrier schedules, vessel space, transshipment routing and events beyond the seller’s reasonable control.',
       'Container controls: Stuffing location/date, seal number and VGM are recorded when available and remain subject to the final carrier documents.',
       'Document wording: Buyer-required wording and legalization instructions must be provided before finalization of order to reduce discrepancies and delays.',
       'Document originals: N/A',
     ].join('\n'),
     paymentSecurityTerms: [
-      `Payment method: ${paymentMethodLabel(paymentMethod)}.`,
+      `Payment method: ${paymentTerms || paymentMethodLabel(paymentMethod)}.`,
       `LC review: ${lcBased ? 'Required before LC issuance' : 'N/A'}`,
       'Bank charges: Charges inside Pakistan are for the seller and charges outside Pakistan are for the buyer unless agreed otherwise. Confirmation charges are allocated as written in Annex A.',
       'Beneficiary details: Bank and beneficiary details are intentionally excluded from the quotation and will be issued only on the final Proforma Invoice after commercial acceptance.',

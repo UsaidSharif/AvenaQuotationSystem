@@ -1,4 +1,7 @@
 import { BackupBundle, QuotationRecord } from '../models/domain.models';
+import { localDay, partialAllowed, trackingError } from './order-tracking';
+import { splitError, splitWording } from '../../shared/utils/commercial-terms';
+import { linkedTypes, documentStatus } from '../../shared/utils/document-identifiers';
 
 // Version 1 wire format after applying legacy defaults. A trailing ? marks optional fields.
 const choices: Record<string, string[]> = {
@@ -58,7 +61,7 @@ const choices: Record<string, string[]> = {
     "dp",
     "da",
     "open-account",
-    "custom"
+    "custom", "split"
   ],
   "BrandingType": [
     "Plain / Generic",
@@ -145,7 +148,7 @@ const shapes: Record<string, Record<string, string>> = {
     "ProfitMethod": "profitMethod"
   },
   "QuotationDocumentDetails": {
-    "string": "revisionNo buyerRfqRef incotermNamedPlace priceBasis finalInvoiceBasis shipmentPlan lcOpeningDeadline partialShipment transshipment containerStuffing stuffingDate sealNumber etd eta shipmentCommencement latestShipmentDateText lcExpiryPlace presentationPeriod lcConfirmation confirmationCharges bankCharges amendmentCharges documentDiscrepancyCharges draftLcReview lcGoverningRules freightValidity insuranceForCif taxesDuties specialLegalization buyerDocumentaryWording finalShipmentInstructions standardDocumentsIncluded additionalDocuments commercialConditions qualityPackingInspectionTerms shipmentDocumentationTerms paymentSecurityTerms authenticityAcceptanceTerms securityNotice buyerAcknowledgement proformaInvoiceNumber proformaInvoiceDate salesContractNumber salesContractDate commercialInvoiceNumber commercialInvoiceDate packingListNumber packingListDate purchaseOrderRef billOfLadingNumber vesselName voyageNumber containerNumbers consigneeDetails notifyParty",
+    "string": "revisionNo buyerRfqRef incotermNamedPlace priceBasis finalInvoiceBasis shipmentPlan lcOpeningDeadline partialShipment transshipment containerStuffing stuffingDate sealNumber etd eta shipmentCommencement latestShipmentDateText lcExpiryPlace presentationPeriod lcConfirmation confirmationCharges bankCharges amendmentCharges documentDiscrepancyCharges draftLcReview lcGoverningRules freightValidity insuranceForCif taxesDuties specialLegalization buyerDocumentaryWording finalShipmentInstructions standardDocumentsIncluded additionalDocuments commercialConditions qualityPackingInspectionTerms shipmentDocumentationTerms paymentSecurityTerms authenticityAcceptanceTerms securityNotice buyerAcknowledgement proformaInvoiceNumber proformaInvoiceDate salesContractNumber salesContractDate commercialInvoiceNumber commercialInvoiceDate packingListNumber packingListDate purchaseOrderRef billOfLadingNumber vesselName voyageNumber containerNumbers consigneeDetails notifyParty shippingMarks? transportMode? shipmentDate?",
     "DocumentStatus": "documentStatus proformaInvoiceStatus salesContractStatus commercialInvoiceStatus packingListStatus",
     "number": "quantityTolerancePercent verifiedGrossMassKg",
     "VesselService": "vesselService"
@@ -221,6 +224,22 @@ function check(value: unknown, type: string, path: string): void {
       }
     }
     if (type === 'BaseRecord' && !String(record['id']).trim()) throw new Error('Missing ID in ' + path);
+    if (type === 'CompanyProfile') {
+      for (const key of ['logoImage','signatureImage']) {
+        const image = record[key];
+        if (image != null && image !== '' && (typeof image !== 'string' || image.length > 400000 || !/^data:image\/(png|jpeg);base64,[a-zA-Z0-9+/]+=*$/.test(image))) {
+          throw new Error('Invalid company image in ' + path);
+        }
+      }
+    }
+    if (type === 'QuotationInput' && (record['paymentMethod'] === 'split' || record['paymentParts'] !== undefined)) {
+      const parts = record['paymentParts'];
+      if (!Array.isArray(parts) || splitError(parts)) throw new Error('Invalid payment portions in ' + path);
+      const prepaid = parts.reduce((sum,p) => sum + (p.method === 'advance-tt' ? p.percent : 0),0);
+      if (record['paymentMethod'] !== 'split' || record['paymentTerms'] !== splitWording(parts) ||
+        Math.abs(Number(record['advancePercent']) - prepaid) > 0.000001 ||
+        Math.abs(Number(record['balancePercent']) + prepaid - 100) > 0.000001) throw new Error('Payment schedule does not match the quotation.');
+    }
     return;
   }
   if (type === '1' && value === 1 || type === 'number' && Number.isFinite(value)
@@ -239,7 +258,36 @@ export function revisionKey(quoteNumber: string, revisionNo: string): string {
 export function validateBundle(bundle: BackupBundle): void {
   check(bundle, 'BackupBundle', 'data');
   const seen = new Set<string>();
+  const orders = new Set<string>();
+  const orderedQuotes = new Set<string>();
   for (const quote of bundle.quotations) {
+    if (quote.order !== undefined && (!quote.order || typeof quote.order.number !== 'string' ||
+      !quote.order.number.trim() || typeof quote.order.buyerReference !== 'string' || !Number.isFinite(Date.parse(quote.order.createdAt)))) {
+      throw new Error('Invalid order reference.');
+    }
+    if (quote.order) {
+      const number = quote.order.number.trim().toUpperCase();
+      const reference = quote.quoteNumber.trim().toUpperCase();
+      if (orders.has(number) || orderedQuotes.has(reference)) throw new Error('Duplicate sales order in file.');
+      orders.add(number);
+      orderedQuotes.add(reference);
+      if (quote.order.tracking !== undefined) {
+        const error = trackingError(quote.order.tracking, quote.calculation.loading.totalNetMt, partialAllowed(quote.document.partialShipment), localDay());
+        if (error) throw new Error(number + ' · ' + error);
+      }
+    }
+    if (quote.documentHistory !== undefined && (!Array.isArray(quote.documentHistory) || quote.documentHistory.some(e =>
+      !e || typeof e.file !== 'string' || typeof e.action !== 'string' || !Number.isFinite(Date.parse(e.at))))) throw new Error('Invalid document history.');
+    if (quote.frozen !== undefined) {
+      if (!quote.frozen || typeof quote.frozen !== 'object' || Array.isArray(quote.frozen)) throw new Error('Invalid document archive.');
+      for (const type of linkedTypes) {
+        const saved = quote.frozen[type];
+        if (saved === undefined) continue;
+        check(saved, 'QuotationRecord', 'archive.' + type);
+        if (saved.frozen || saved.id !== quote.id || documentStatus(saved,type) !== 'Final' || documentStatus(quote,type) !== 'Final')
+          throw new Error('Mismatched final document.');
+      }
+    }
     const key = revisionKey(quote.quoteNumber, quote.document.revisionNo);
     if (seen.has(key)) throw new Error('Duplicate revision ' + quote.document.revisionNo + ' for ' + quote.quoteNumber);
     seen.add(key);

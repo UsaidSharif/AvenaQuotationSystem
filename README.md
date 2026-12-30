@@ -2,6 +2,32 @@
 
 A browser-based quotation, costing and proforma-invoice system for **AVENA AGRO FOODS PRIVATE LIMITED**.
 
+## Shipment documents in v3.1
+
+In **Orders & shipments**, open an order, enter each shipment’s quantity and references, and select **Save order**. Open **Commercial Invoice** or **Packing List** on the relevant shipment. Each pair has a stable suffix such as S01 or S02. The packing list references its matching invoice. The invoice uses the agreed unit price and shipment weight. Check calculated package counts, tare and volume against actual loading before issue.
+
+Each document can be finalized and printed separately. The first final copy locks the shipment quantity and buyer PO for the pair. Later tracking updates affect drafts only. Each final copy retains the shipment details and date at issue. The order history and JSON backup include these records.
+
+## Orders and shipments in v3.0
+
+Open an accepted Final quotation in Preview and choose **Convert to sales order**. Use **Orders & shipments** to find an order by buyer, PO, booking, vessel, container or bill of lading. The order keeps its original quotation revision. Previous orders start as Confirmed.
+
+Set a delivery target and production stage. Add a shipment and check the values copied from the quotation. For partial shipments, reduce the first quantity and add another shipment for the balance. Record actual departure, arrival and delivery in sequence, then select **Save order**. Dates and locations are manual. Overdue indicators use the device's local date. Order history and shipment information travel with the JSON backup.
+
+The quotation preview covers the full quoted quantity. Use the shipment links for partial consignments. Reprints of archived records use saved data with the current template. Retain issued PDFs for exact copies. Check buyer instructions, bank requirements, customs rules and actual weights before issue.
+
+## Documents and split payments in v2.7
+
+In **Buyer & terms**, select **Split payment · multiple methods**. The starting schedule is 70% LC at sight and 30% TT against documents. Choose **Advance TT** on the second line for a prepaid 30% share. Add additional portions as needed. Each portion needs a positive percentage and a trigger. Percentages must total 100%. Financing uses each share's credit days and the annual rate under **Profit & commission**. Advance TT and sight LC have zero credit days. Only Advance TT counts toward the prepaid amount.
+
+The buyer's previous quotations can supply payment and documentary instructions. Review the standard terms under **Document controls**. Payment, currency, shipping and packaging selections update the generated text. Custom wording can be restored to the current defaults with **Reset standard wording**.
+
+Under **Company & Defaults**, upload a logo or authorized signature before saving the quotation. Images are stored in the company profile, snapshots and backups. Signatures are opt-in per final preview.
+
+Each invoice, contract and packing list can be finalized separately. The saved final copy retains its original values. Revisions and duplicates start with draft supporting documents. Compare revisions from the quotation preview. An accepted Final quotation can be converted to a sales order reference with a buyer PO. This records the order on the quotation without tracking shipment or payment collection.
+
+The preview suggests a PDF filename and records print requests, including cancelled dialogs. Browser settings control the actual destination and filename. Drafts carry a watermark. Use a current Chrome or Edge browser with A4 paper and browser headers and footers disabled.
+
 ## Sales dashboard in v2.6
 
 Choose a quotation year and select a month to filter the totals, rankings, follow-ups and recent records. Select the month again to clear it. The chart shows months with issued quotations. All values use the saved USD calculation.
