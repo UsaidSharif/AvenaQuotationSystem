@@ -1,6 +1,4 @@
-@if (!store.initialized()) {
-  <main class="file-gate loading-gate"><section class="file-gate-card"><div class="loading-spinner" aria-hidden="true"></div><h1>Reconnecting to your data…</h1><p>Checking this browser for your last Avena session.</p></section></main>
-} @else if (!store.dataFileConnected()) {
+@if (!store.dataFileConnected()) {
   <main class="file-gate">
     <section class="file-gate-card">
       <div class="file-gate-brand">
@@ -11,34 +9,18 @@
       <div class="file-gate-copy">
         <span class="eyebrow">LOCAL DATA MODE</span>
         <h1>Open your Avena data file</h1>
-        <p>Import your JSON once. The app keeps working data in this browser and can download a backup anytime.</p>
+        @if (recovering) { <p>Open the original file to check for missing quotations from the previous version. You can choose which ones to add.</p> }
+        <p>Choose your JSON file and allow editing. Every saved change goes directly to this file. Use one browser at a time.</p>
       </div>
-
-      @if (store.startupError()) { <div class="notice danger">{{ store.startupError() }}</div> }
-      @if (store.conflict()) { <div class="notice danger">Session changed in another tab. Reload this page to continue.</div> }
-      @if (fileError()) { <div class="notice danger">{{ fileError() }}</div> }
-
-      <div class="file-actions">
-        @if (store.closedName()) {
-          <button class="button primary file-action" type="button" [disabled]="fileBusy()" (click)="resumeSession()">
-            <strong>Resume saved session</strong><span>{{ store.closedName() }}</span>
-          </button>
-        }
-        <button class="button primary file-action" type="button" [disabled]="fileBusy()" (click)="openDataFile()">
-          <strong>Open existing data file</strong>
-          <span>Select avena-data.json (must start with version 1)</span>
-        </button>
-        <button class="button file-action" type="button" [disabled]="fileBusy()" (click)="createDataFile()">
-          <strong>Create new data file</strong>
-          <span>Start fresh with demo master data</span>
-        </button>
-      </div>
-
-      <div class="file-location-tip">
-        <strong>Use this file</strong>
-        <code>Documents\avena-data.json</code>
-        <small>Or Documents\Avena Quotation System\avena-data.json (restored). Avoid empty 0 KB files.</small>
-      </div>
+      @if (fileError()) { <div class="notice danger" role="alert">{{ fileError() }}</div> }
+      @if (store.fileApiSupported()) {
+        <div class="file-actions">
+          <button class="button primary file-action" [disabled]="fileBusy()" (click)="openDataFile()">Open data file</button>
+          @if (!recovering) { <button class="button file-action" [disabled]="fileBusy()" (click)="createDataFile()">Create new file with sample data</button> }
+        </div>
+      } @else {
+        <p class="notice danger">Open this app in desktop Chrome or Edge over HTTPS or localhost to edit a file directly.</p>
+      }
     </section>
   </main>
 } @else {
@@ -54,15 +36,15 @@
         <a routerLink="/quotes/new" routerLinkActive="active">＋ <span>New Quotation</span></a>
         <a routerLink="/quotes" routerLinkActive="active">▤ <span>Quotations</span></a>
         <a routerLink="/orders" routerLinkActive="active">▣ <span>Orders &amp; shipments</span></a>
+        <a routerLink="/profitability" routerLinkActive="active">▥ <span>Profitability</span></a>
         <a routerLink="/master-data" routerLinkActive="active">▦ <span>Master Data</span></a>
         <a routerLink="/settings" routerLinkActive="active">⚙ <span>Company & Defaults</span></a>
-        <a routerLink="/backup" routerLinkActive="active">⇩ <span>Data File & Backups</span></a>
       </nav>
 
       <div class="sidebar-footer">
         <span class="connection" [class.offline]="!online()">● {{ online() ? 'Online' : 'Offline mode' }}</span>
         <small class="data-file-name">{{ store.dataFileName() }}</small>
-        <small>Browser session · {{ store.diskStatus() }}</small>
+        <small>{{ store.diskStatus() }}</small>
       </div>
     </aside>
 
@@ -71,10 +53,9 @@
         <button class="menu-button" type="button" (click)="toggleMenu()">☰</button>
         <div>
           <strong>{{ store.company().tradingName }}</strong>
-          <span>{{ store.dataFileName() }} · browser session</span>
+          <span>{{ store.dataFileName() }} · {{ store.diskWarning() ? "Save failed" : store.diskStatus() }}</span>
         </div>
         <div class="topbar-actions">
-          <button class="button compact change-file-button" type="button" [disabled]="fileBusy()" (click)="openDataFile()">Change file</button>
           <a class="button primary compact" routerLink="/quotes/new">New Quote</a>
         </div>
       </header>
@@ -86,20 +67,11 @@
         </div>
       }
 
-      @if (fileError()) { <div class="notice danger page-message no-print">{{ fileError() }}</div> }
-      @if (fileMessage()) { <div class="notice success page-message no-print">{{ fileMessage() }}</div> }
-
-      @if (store.conflict()) {
-        <div class="notice danger page-message no-print" role="alert">Another tab changed this session. Your last change was not saved. Copy any unsaved edits, then reload this page.</div>
-      }
+      @if (recoveryResult()) { <div class="notice page-message no-print" role="status">{{ recoveryResult() }}</div> }
       @if (store.diskWarning()) {
-        <div class="notice warning page-message no-print" role="alert">{{ store.diskStatus() }} <a routerLink="/backup">Data File &amp; Backups</a></div>
+        <div class="notice danger page-message no-print" role="alert">{{ store.diskStatus() }}</div>
       }
-      <main class="page-container">
-        @for (generation of [store.sessionGeneration()]; track generation) {
-          <router-outlet />
-        }
-      </main>
+      <main class="page-container">@if (!fileBusy()) { <router-outlet /> }</main>
     </div>
 
     @if (menuOpen()) { <button class="menu-backdrop" type="button" aria-label="Close menu" (click)="closeMenu()"></button> }

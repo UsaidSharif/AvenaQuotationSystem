@@ -2,6 +2,7 @@ import { QuotationRecord, PrintableDocumentType } from '../models/domain.models'
 import { documentNumber } from '../../shared/utils/document-identifiers';
 import { localDay, numberLoads } from './order-tracking';
 import { shipmentPacking } from './quotation-calculator.service';
+import { allocationError, mixedShipment } from './mixed-quote';
 
 export type ShippingDocument = 'commercial-invoice' | 'packing-list';
 export function isShippingDocument(type:PrintableDocumentType): type is ShippingDocument {
@@ -44,6 +45,7 @@ export function shipmentCopy(q:QuotationRecord,id:string,type:ShippingDocument):
   };
   document.commercialInvoiceStatus = f?.invoiceDate ? 'Final' : 'Draft';
   document.packingListStatus = f?.packingDate ? 'Final' : 'Draft';
+  if(q.lines && allocationError(q.lines,[load])) return;
   return {
     ...q, frozen:undefined, order:undefined, document,
     input:{...q.input,containers,netMtPerContainer:load.quantity/containers},
@@ -52,6 +54,7 @@ export function shipmentCopy(q:QuotationRecord,id:string,type:ShippingDocument):
       loading:{...q.calculation.loading,totalNetMt:load.quantity,totalNetKg:p.totalNetKg,
         totalBags:p.totalBags,totalCartons:p.totalCartons,totalMasterBags:p.totalMasterBags,
         totalPackagingTareKg:p.totalPackagingTareKg,cargoVolumePerContainerCbm:p.totalCargoVolumeCbm/containers,
-        grossCargoPerContainerKg:(p.totalNetKg+p.totalPackagingTareKg)/containers}}
+        grossCargoPerContainerKg:(p.totalNetKg+p.totalPackagingTareKg)/containers}},
+    ...(q.lines ? mixedShipment(q,load.amounts!,containers) : {})
   };
 }

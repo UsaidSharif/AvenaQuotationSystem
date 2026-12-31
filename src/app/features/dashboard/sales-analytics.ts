@@ -1,4 +1,5 @@
 import { QuotationRecord } from '../../core/models/domain.models';
+import { lineRecords } from '../../core/services/mixed-quote';
 
 export function currentQuotes(records: QuotationRecord[]): QuotationRecord[] {
   const selected = new Map<string, QuotationRecord>();
@@ -18,15 +19,19 @@ export function currentQuotes(records: QuotationRecord[]): QuotationRecord[] {
 
 function leaders(quotes: QuotationRecord[], type: 'buyer' | 'product') {
   const groups = new Map<string, {id: string; name: string; count: number; value: number; tonnes: number}>();
-  for (const q of quotes) {
+  for (const quote of quotes) {
+    const counted=new Set<string>();
+    for (const q of type==='product'?lineRecords(quote):[quote]) {
     const { buyer, product } = q.snapshots;
     const id = q.snapshots[type].id;
     const name = type === 'buyer' ? buyer.companyName : [product.variety, product.process].join(' ').trim();
     const row = groups.get(id) ?? {id, name, count: 0, value: 0, tonnes: 0};
-    row.count++;
+    if(!counted.has(id)) row.count++;
+    counted.add(id);
     row.value += q.calculation.invoiceTotalUsd;
     row.tonnes += q.calculation.loading.totalNetMt;
     groups.set(id, row);
+    }
   }
   return [...groups.values()].sort((a,b) => b.value - a.value || a.name.localeCompare(b.name)).slice(0,5);
 }

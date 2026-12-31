@@ -1,3 +1,10 @@
+.mixed-goods { margin: 10px 0; }
+.mixed-goods th:first-child,.mixed-goods td:first-child { width:29%; }
+.mixed-goods th:nth-child(2) { width:24%; }
+.mixed-goods tr,.packing-goods tr { break-inside:avoid; }
+:host .standard-page:has(.mixed-goods),:host .proforma-page:has(.mixed-goods),:host .packing-page:has(.packing-goods tr:nth-child(2)) {
+  height:auto; overflow:visible; min-height:296mm; padding-bottom:18mm;
+}
 .document-tools { max-width:210mm; margin:0 auto 14px; border:1px solid var(--line); border-radius:12px; background:white; padding:14px; font-size:.88rem; overflow-wrap:anywhere; }
 .file-line { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }
 .document-tools small { display:block; color:#546c65; margin:4px 0; }

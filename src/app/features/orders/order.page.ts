@@ -6,6 +6,8 @@ import { AppStoreService } from '../../core/services/app-store.service';
 import { delay, emptyShipment, localDay, orderSummary, partialAllowed, shipmentStatus, stages, Tracking, trackingError } from '../../core/services/order-tracking';
 import { createId } from '../../shared/utils/ids';
 import { numberLoads } from '../../core/services/order-tracking';
+import { allocationError, lineSummary, mt } from '../../core/services/mixed-quote';
+import type { Shipment } from '../../core/services/order-tracking';
 
 @Component({
   selector:'app-order', imports:[DatePipe,FormsModule,RouterLink],
@@ -28,7 +30,15 @@ export class OrderPage {
   get total() { return this.quote?.calculation.loading.totalNetMt ?? 0; }
   get partial() { return partialAllowed(this.quote?.document.partialShipment ?? ''); }
   get summary() { return orderSummary(this.draft,this.total,this.today); }
-  get issue() { return trackingError(this.draft,this.total,this.partial,this.today); }
+  readonly lineSummary=lineSummary;
+  get issue() { return allocationError(this.quote?.lines,this.draft.shipments) || trackingError(this.draft,this.total,this.partial,this.today); }
+  remainingLine(index:number){
+    return mt((this.quote?.lines?.[index].quantity ?? 0)-this.draft.shipments.reduce((n,s)=>n+(s.amounts?.[index]||0),0));
+  }
+  changeAmount(s:Shipment,index:number,value:number){
+    s.amounts![index]=value ?? 0;
+    s.quantity=mt(s.amounts!.reduce((n,v)=>n+v,0));
+  }
   readonly busy = signal(false);
   readonly error = signal('');
   readonly saved = signal(false);
@@ -54,6 +64,7 @@ export class OrderPage {
     const q = this.quote;
     if (!q || this.summary.closed || this.summary.remaining <= 0) return;
     const s = emptyShipment(createId('shipment'), this.summary.remaining);
+    if(q.lines) s.amounts=q.lines.map((_,i)=>this.remainingLine(i));
     const d = q.document;
     s.carrier = q.snapshots.logistics.shippingLine || '';
     s.mode = d.transportMode || '';

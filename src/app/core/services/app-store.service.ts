@@ -9,6 +9,8 @@ import {
 } from '../data/demo-data';
 import { createDefaultQuotationDocument } from '../data/quotation-document.defaults';
 import { revisionKey, validateBundle } from './bundle-validation';
+import { allocationError } from './mixed-quote';
+import { costError, CostSheet } from './profitability';
 import { LocalFileDataService } from './local-file-data.service';
 import { Tracking, localDay, numberLoads, orderSummary, partialAllowed, shipmentStatus, trackingError } from './order-tracking';
 import { issueShipment, shipmentCopy, ShippingDocument } from './shipment-documents';
@@ -104,7 +106,6 @@ export class AppStoreService {
   private readonly calculator = inject(QuotationCalculatorService);
 
   readonly ready = signal(false);
-  readonly initialized = signal(false);
   readonly company = signal<CompanyProfile>(structuredClone(demoCompany));
   readonly settings = signal<AppSettings>(structuredClone(demoSettings));
   readonly buyers = signal<Buyer[]>([]);
@@ -118,44 +119,39 @@ export class AppStoreService {
 
   readonly dataFileConnected = this.file.connected;
   readonly dataFileName = this.file.fileName;
-  readonly closedName = this.file.closedName;
   readonly diskStatus = this.file.diskStatus;
   readonly diskWarning = this.file.diskWarning;
-  readonly conflict = this.file.conflict;
-  readonly startupError = signal('');
-  readonly importNotice = signal('');
-  readonly sessionGeneration = signal(0);
-  get sessionRevision(): number { return this.file.sessionRevision; }
-  readonly lastSavedAt = this.file.lastSavedAt;
+  readonly fileBusy = this.file.busy;
   readonly fileApiSupported = this.file.fileApiSupported;
 
-  async initialize(): Promise<void> {
-    if (this.initialized()) return;
-    try {
-      const bundle = await this.file.restoreDataFile();
-      if (bundle) {
-        this.loadBundle(this.prepareBundle(bundle, false));
-        this.file.showSession();
-      }
-    } catch (error) {
-      this.startupError.set(error instanceof Error ? error.message : 'Could not restore your session.');
-    } finally {
-      this.initialized.set(true);
-    }
-  }
-
   async openDataFile(): Promise<void> {
-    let prepared!: BackupBundle;
-    await this.file.openDataFile(bundle => prepared = this.prepareBundle(bundle));
-    this.loadBundle(prepared);
-    this.importNotice.set('Data file imported successfully. Use Link disk file to save changes to disk.');
+    this.loadBundle(await this.file.openDataFile(bundle => this.prepareBundle(bundle)));
   }
 
-  async resumeSession(): Promise<void> {
-    const bundle = this.file.closedBundle();
-    const prepared = this.prepareBundle(bundle, false);
-    await this.file.setClosed(false);
+  async recoverEarlierQuotes(): Promise<string> {
+    const { readPreviousFile } = await import('./legacy-quotes');
+    const previous = await readPreviousFile();
+    if (!previous?.bundle) return 'No earlier records found in this browser.';
+    if (previous.fileName !== this.dataFileName() ||
+        previous.bundle.company.id !== this.company().id ||
+        previous.bundle.company.legalName !== this.company().legalName) {
+      return 'The old filename or company differs. Open the original file to recover quotations.';
+    }
+    const bundle = this.exportBundle();
+    const existing = new Set(bundle.quotations.map(q => q.id));
+    const missing = previous.bundle.quotations.filter(q => !existing.has(q.id) &&
+      !this.quotations().some(current => revisionKey(current.quoteNumber, current.document.revisionNo)
+        === revisionKey(q.quoteNumber, q.document.revisionNo)));
+    if (!missing.length) return 'No missing quotations found. Existing records are never replaced.';
+    const selected = missing.filter(q => confirm(
+      'Add ' + q.quoteNumber + ' (revision ' + q.document.revisionNo + ') for ' +
+      q.snapshots.buyer.companyName + ' to ' + this.dataFileName() + '?'));
+    if (!selected.length) return 'No changes made.';
+    bundle.quotations.unshift(...selected);
+    const prepared = this.prepareBundle(bundle);
+    await this.file.writeCurrent(prepared);
     this.loadBundle(prepared);
+    return 'Quotations added to the file: ' + selected.length;
   }
 
   async createNewDataFile(): Promise<void> {
@@ -163,33 +159,6 @@ export class AppStoreService {
     await this.file.createDataFile(bundle);
     this.loadBundle(bundle);
   }
-
-  async downloadBackup(): Promise<void> {
-    this.requireDataFile();
-    await this.file.downloadBackup(this.exportBundle(), this.dataFileName() || 'avena-data.json');
-  }
-
-  async linkDiskFile(): Promise<void> {
-    this.requireDataFile();
-    await this.file.linkDiskFile();
-  }
-
-  async closeDataFile(): Promise<void> {
-    await this.file.setClosed(true);
-    this.importNotice.set('');
-    this.clearMemory();
-  }
-
-  async saveCurrentFile(): Promise<void> {
-    this.requireDataFile();
-    await this.file.writeCurrent(this.exportBundle());
-  }
-
-  async saveQuotationCsv(contents: string): Promise<void> {
-    const date = new Date().toISOString().slice(0, 10);
-    await this.file.saveTextFile(contents, `avena-quotation-history-${date}.csv`, 'text/csv', '.csv');
-  }
-
 
   isFilePickerCancellation(error: unknown): boolean {
     return this.file.isUserCancellation(error);
@@ -334,6 +303,21 @@ export class AppStoreService {
     await this.saveDocumentChange(q);
   }
 
+  async saveCosts(id:string, changes:CostSheet):Promise<void>{
+    const q=this.findQuotation(id);
+    if(!q?.order) throw new Error('Order not found.');
+    const error=costError(q,changes);
+    if(error) throw new Error(error);
+    const order=structuredClone(q.order);
+    if(order.costing?.closed && JSON.stringify({...order.costing,closed:false})!==JSON.stringify(changes))
+      throw new Error('Reopen costing before making changes.');
+    const tracking=order.tracking ??= {stage:'Confirmed',due:'',notes:'',history:[],shipments:[]};
+    const action=changes.closed?'Costing closed':order.costing?.closed?'Costing reopened':'Actual costs saved';
+    tracking.history.unshift({at:nowIso(),text:action+' · '+changes.entries.length+' expenses'});
+    order.costing=structuredClone(changes);
+    await this.saveDocumentChange({...q,order});
+  }
+
   async updateOrder(id: string, reference: string, changes: Tracking): Promise<void> {
     const quote = this.findQuotation(id);
     if (!quote?.order) throw new Error('Order not found.');
@@ -341,9 +325,17 @@ export class AppStoreService {
     numberLoads(tracking);
     const total = quote.calculation.loading.totalNetMt;
     const day = localDay();
-    const error = trackingError(tracking,total,partialAllowed(quote.document.partialShipment),day);
+    const error = allocationError(quote.lines,tracking.shipments) || trackingError(tracking,total,partialAllowed(quote.document.partialShipment),day);
     if (error) throw new Error(error);
     const before = quote.order.tracking;
+    if(quote.order.costing){
+      const issue=costError({...quote,order:{...quote.order,tracking}},quote.order.costing);
+      if(issue) throw new Error(issue);
+      const pattern=(t?:Tracking)=>JSON.stringify((t?.shipments??[]).map(s=>[s.id,s.quantity,s.amounts]));
+      if(quote.order.costing.closed && (pattern(before)!==pattern(tracking) ||
+         (before?.stage==='Cancelled')!==(tracking.stage==='Cancelled')))
+        throw new Error('Reopen costing before changing shipment quantities or cancellation status.');
+    }
     const events: string[] = [];
     if (reference.trim() !== quote.order.buyerReference) events.push('Buyer PO ' + (reference.trim() || 'cleared'));
     if ((before?.stage ?? 'Confirmed') !== tracking.stage) events.push(tracking.stage);
@@ -359,7 +351,7 @@ export class AppStoreService {
     for (const old of before?.shipments ?? []) {
       const current = tracking.shipments.find(s => s.id === old.id);
       if (old.issued && (!current || old.serial !== current.serial || current.quantity !== old.quantity ||
-        JSON.stringify(current.issued) !== JSON.stringify(old.issued))) throw new Error('Issued shipment documents and their quantity are locked.');
+        JSON.stringify(current.amounts)!==JSON.stringify(old.amounts) || JSON.stringify(current.issued) !== JSON.stringify(old.issued))) throw new Error('Issued shipment documents and their quantity are locked.');
       if (old.departed && tracking.stage === 'Cancelled') throw new Error('An order with dispatched goods cannot be cancelled.');
       if (tracking.shipments.some(s => s.id === old.id)) continue;
       if (old.departed) throw new Error('Dispatched shipments cannot be removed.');
@@ -504,16 +496,14 @@ export class AppStoreService {
     await this.file.writeCurrent(this.exportBundle());
   }
 
-  private prepareBundle(bundle: BackupBundle, importing = true): BackupBundle {
+  private prepareBundle(bundle: BackupBundle): BackupBundle {
     this.validateBundle(bundle);
-    if (importing) {
-      if (!bundle.company.id || !bundle.company.legalName || !bundle.settings.id || !Number.isFinite(bundle.settings.spotExchangeRate)) {
-        throw new Error('Incomplete company or settings data.');
-      }
-      for (const quote of bundle.quotations) {
-        if (!quote?.snapshots?.company?.id || !quote.document?.revisionNo || !quote.document.documentStatus) {
-          throw new Error('Missing quotation snapshot, revision or document status.');
-        }
+    if (!bundle.company.id || !bundle.company.legalName || !bundle.settings.id || !Number.isFinite(bundle.settings.spotExchangeRate)) {
+      throw new Error('Incomplete company or settings data.');
+    }
+    for (const quote of bundle.quotations) {
+      if (!quote?.snapshots?.company?.id || !quote.document?.revisionNo || !quote.document.documentStatus) {
+        throw new Error('Missing quotation snapshot, revision or document status.');
       }
     }
     const company = { ...structuredClone(demoCompany), ...structuredClone(bundle.company) };
@@ -579,7 +569,7 @@ export class AppStoreService {
     });
 
     const prepared = { ...bundle, company, settings, products, packaging, logistics, quotations };
-    if (importing) validateBundle(prepared);
+    validateBundle(prepared);
     return prepared;
   }
 
@@ -593,22 +583,7 @@ export class AppStoreService {
     this.logistics.set(sortByUpdatedAt(bundle.logistics));
     this.agents.set(sortByUpdatedAt(structuredClone(bundle.agents)));
     this.quotations.set(sortByUpdatedAt(bundle.quotations));
-    this.startupError.set('');
-    this.sessionGeneration.update(value => value + 1);
     this.ready.set(true);
-  }
-
-  private clearMemory(): void {
-    this.ready.set(false);
-    this.company.set(structuredClone(demoCompany));
-    this.settings.set(structuredClone(demoSettings));
-    this.buyers.set([]);
-    this.products.set([]);
-    this.supplierPrices.set([]);
-    this.packaging.set([]);
-    this.logistics.set([]);
-    this.agents.set([]);
-    this.quotations.set([]);
   }
 
   private demoBundle(): BackupBundle {

@@ -1,5 +1,6 @@
 import { Injectable } from '@angular/core';
 import { localDay } from './order-tracking';
+import { lineRecords } from './mixed-quote';
 import { PrintableDocumentType, QuotationRecord } from '../models/domain.models';
 import { isLcPayment, splitError } from '../../shared/utils/commercial-terms';
 import { documentDate, documentNumber, documentStatus } from '../../shared/utils/document-identifiers';
@@ -20,6 +21,21 @@ export class QuotationValidationService {
   }
 
   validateForDocument(record: QuotationRecord, type: PrintableDocumentType): QuotationValidationIssue[] {
+    if(record.lines){
+      const issues=this.validateForDocument({...record,lines:undefined},type)
+        .filter(x=>!['below-target-margin','below-target-markup','profit-commission-rate'].includes(x.code));
+      for(const [i,line] of lineRecords(record).entries()){
+        line.order=undefined;
+        const rate=line.calculation.selectedProfitPercent;
+        line.input={...line.input,minimumProfitPercent:rate,targetProfitPercent:rate,premiumProfitPercent:rate};
+        for(const issue of this.validateForDocument(line,type)){
+          if(!issues.some(x=>x.code===issue.code)) issues.push({...issue,code:'line-'+i+'-'+issue.code,message:'Line '+(i+1)+' · '+issue.message});
+        }
+      }
+      if(!record.calculation.loading.withinLimits && (type==='quotation'||type==='proforma'))
+        issues.push({code:'mixed-limit',level:'error',message:'Combined cargo exceeds capacity. Increase the container count or reduce quantities.'});
+      return issues;
+    }
     if (type === 'quotation') return this.validateQuotation(record);
     if (type === 'proforma') {
       const quotationIssues = this.validateQuotation(record).filter(item => item.code !== 'draft-status');

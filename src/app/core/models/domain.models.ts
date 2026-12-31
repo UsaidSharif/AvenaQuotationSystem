@@ -375,8 +375,23 @@ export interface QuotationSnapshots {
   company: CompanyProfile;
 }
 
+export type Allocation = 'weight' | 'volume' | 'value' | 'manual';
+export interface QuoteLine {
+  id: string;
+  product: Product;
+  supplier: SupplierPrice;
+  packaging: PackagingOption;
+  quantity: number;
+  profit: number | null;
+  share: number;
+  calculation: QuoteCalculation;
+}
+
 export interface QuotationRecord extends BaseRecord {
-  order?: { number: string; createdAt: string; buyerReference: string; tracking?: import('../services/order-tracking').Tracking };
+  lines?: QuoteLine[];
+  allocation?: Allocation;
+  order?: { number: string; createdAt: string; buyerReference: string; tracking?: import('../services/order-tracking').Tracking;
+    costing?: import('../services/profitability').CostSheet };
   frozen?: Partial<Record<Exclude<PrintableDocumentType, 'quotation'>, QuotationRecord>>;
   documentHistory?: { action: string; file: string; at: string }[];
   quoteNumber: string;

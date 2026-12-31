@@ -28,7 +28,7 @@ Open `http://localhost:4200` in Chrome or Edge.
 
 ## 3. Create the computer data file
 
-On the first screen click **Create new data file**.
+Choose **Open data file** for existing records. Only choose **Create new file with sample data** when starting from scratch.
 
 Recommended location:
 
@@ -38,7 +38,7 @@ Documents\Avena Quotation System\avena-data.json
 
 The app writes all business records directly to this file. It does not use IndexedDB/localStorage for quotations or master data.
 
-Whenever you restart or refresh the app, click **Open existing data file** and select the same JSON file.
+Whenever you restart or refresh the app, click **Open data file** and select the same JSON file.
 
 ## 4. Production PWA
 

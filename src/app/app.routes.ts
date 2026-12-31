@@ -1,10 +1,13 @@
 import { Routes } from '@angular/router';
 import type { QuoteWizardPage } from './features/quote-wizard/quote-wizard.page';
 import type { OrderPage } from './features/orders/order.page';
+import type { ProfitPage } from './features/profit/profit.page';
 
 const leaveQuotation = (page: QuoteWizardPage) => page.canLeave();
 
 export const routes: Routes = [
+  { path: 'profitability', loadComponent: () => import('./features/profit/profit.page').then(m => m.ProfitPage) },
+  { path:'orders/:id/costing',canDeactivate:[(p:ProfitPage)=>p.canLeave()],loadComponent:()=>import('./features/profit/profit.page').then(m=>m.ProfitPage) },
   { path: 'orders/:id/shipments/:shipmentId', loadComponent: () => import('./features/quotation-print/quotation-print.page').then(m => m.QuotationPrintPage) },
   { path: 'orders', loadComponent: () => import('./features/orders/orders.page').then(m => m.OrdersPage) },
   { path: 'orders/:id', canDeactivate: [(page: OrderPage) => page.canLeave()], loadComponent: () => import('./features/orders/order.page').then(m => m.OrderPage) },
@@ -15,6 +18,5 @@ export const routes: Routes = [
   { path: 'quotes/:id/print', loadComponent: () => import('./features/quotation-print/quotation-print.page').then(m => m.QuotationPrintPage) },
   { path: 'master-data', loadComponent: () => import('./features/master-data/master-data.page').then(m => m.MasterDataPage) },
   { path: 'settings', loadComponent: () => import('./features/settings/settings.page').then(m => m.SettingsPage) },
-  { path: 'backup', loadComponent: () => import('./features/backup/backup.page').then(m => m.BackupPage) },
   { path: '**', redirectTo: '' },
 ];

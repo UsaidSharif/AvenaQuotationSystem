@@ -1,0 +1,123 @@
+@if(id && !quote()?.order){
+  <div class="empty-state"><h2>Order not found</h2><a routerLink="/profitability">View profitability</a></div>
+} @else {
+<header class="page-heading">
+  @if(quote();as q){
+    <div><a [routerLink]="['/orders',id]">← {{q.order?.number}}</a><h1>Actual costing</h1>
+      <p>{{q.snapshots.buyer.companyName}} · {{q.calculation.loading.totalNetMt}} MT · {{q.input.tradeTerm}} · Quoted FX {{q.calculation.quotationFxRate | number:'1.0-4'}} PKR/USD</p></div>
+    <a routerLink="/profitability" class="button">All orders</a>
+  } @else {
+    <div><h1>Profitability</h1><p>Compare order estimates with recorded expenses. Select an order to enter costs.</p></div>
+    <a routerLink="/orders" class="button">Orders &amp; shipments</a>
+  }
+</header>
+<div class="grid">
+@if(!id){
+  <div class="card card-body form-grid">
+    <label class="field">Search orders and products<input type="search" placeholder="Order, buyer, country, product or packaging" [ngModel]="query()" (ngModelChange)="query.set($event)"></label>
+    <label class="field">Costing status<select [ngModel]="filter()" (ngModelChange)="filter.set($event)">
+      <option value="all">All orders</option><option value="open">Open estimates</option><option value="closed">Closed actuals</option>
+    </select></label>
+  </div>
+}
+@if(rows().length){
+  @let t=total();
+  <section class="card card-body">
+    <div class="actions"><h2>{{open()?'Projected profitability':'Actual profitability'}}</h2>
+      <span class="badge" [class.success]="!open()">{{open()?'Includes open costs':'Costing complete'}}</span></div>
+    <div class="numbers">
+      <div><small>Sales</small><strong>{{t.sales|currency:'USD'}}</strong><small>Quoted {{t.quoted|currency:'USD'}}</small></div>
+      <div><small>Recorded expenses</small><strong>{{t.spent|currency:'USD'}}</strong><small>Budget {{t.estimate|currency:'USD'}}</small></div>
+      <div><small>{{open()?'Projected cost':'Actual cost'}}</small><strong>{{t.cost|currency:'USD'}}</strong><small>FX impact on profit {{t.fx|currency:'USD'}}</small></div>
+      <div class="result" [class.loss]="t.profit<0"><small>{{open()?'Projected profit':'Actual profit'}}</small><strong>{{t.profit|currency:'USD'}}</strong>
+      <span>{{t.margin===null?'No sales':(t.margin|number:'1.2-2')+'% margin'}} · {{t.perMt|currency:'USD'}}/MT</span></div>
+    </div>
+    <p>Estimated profit <b>{{t.planned|currency:'USD'}}</b> · Profit variance <b [class.bad]="t.variance < -0.005">{{t.variance|currency:'USD'}}</b> · {{t.mt | number:'1.0-6'}} MT</p>
+    @if(t.spent>t.estimate+0.005){<div class="notice danger">Cost overrun of {{t.spent-t.estimate|currency:'USD'}} against the quotation.</div>}
+    @if(open()){<small>Open orders use the higher of recorded and estimated costs in each category. Closing costing uses recorded expenses only. Cancelled orders default to zero sales and recorded costs.</small>}
+  </section>
+} @else if(!id){
+  <div class="card empty-state"><h2>No matching orders</h2><p>Clear filters or convert an accepted Final quotation to a sales order.</p><a class="button" routerLink="/orders">View orders</a></div>
+}
+@if(quote();as q){
+  <fieldset [disabled]="busy() || sheet.closed" class="grid" (input)="changed()" (change)="changed()">
+    <section class="card">
+      <div class="card-header"><h2>Sales value</h2><span class="badge">{{sheet.closed?'Closed':'Open'}}</span></div>
+      <div class="card-body form-grid three">
+        <label class="field">Actual sales total<input type="number" min="0" step="any" placeholder="Use contract total" [(ngModel)]="sheet.sales"></label>
+        <label class="field">Sales currency<select [(ngModel)]="sheet.salesCurrency"><option>USD</option><option>PKR</option></select></label>
+        @if(sheet.salesCurrency==='PKR'){<label class="field">Sales PKR per USD<input type="number" step="any" min="0" [(ngModel)]="sheet.salesRate"></label>}
+        <small class="field full">Leave blank to use the contract total in USD. Enter the full order sales value to override it. This does not change invoices or record a payment in Manager.</small>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-header"><h2>Actual expenses ({{sheet.entries.length}})</h2>
+        @if(!sheet.closed){<button class="button primary" (click)="add()">+ Add expense</button>}
+      </div>
+      @if(!sheet.entries.length){<p class="card-body">Enter expenses in USD or PKR. Use the exchange rate for each transaction.</p>}
+      @for(e of sheet.entries;track e.id;let i=$index){
+        <article class="card-body form-grid three expense">
+          <div class="field full"><div class="actions"><b>Expense {{i+1}} · {{converted(e)|currency:'USD'}}</b>
+            @if(!sheet.closed){<button class="button compact danger" (click)="remove(i)">Remove expense</button>}</div></div>
+          <label class="field">Category<select [(ngModel)]="e.category">@for(c of categories;track c){<option>{{c}}</option>}</select></label>
+          <label class="field">Expense date<input type="date" [max]="today" [(ngModel)]="e.date"></label>
+          <label class="field">Manager reference<input placeholder="Optional transaction ID" [(ngModel)]="e.reference"></label>
+          <label class="field">Amount<input type="number" min="0" step="any" [(ngModel)]="e.amount"></label>
+          <label class="field">Currency<select [(ngModel)]="e.currency"><option>PKR</option><option>USD</option></select></label>
+          @if(e.currency==='PKR'){<label class="field">PKR per USD<input type="number" min="0" step="any" [(ngModel)]="e.rate"></label>}
+          <label class="field">Product and packing<select [(ngModel)]="e.line"><option value="">All product lines</option>
+            @for(l of lines();track l.id){<option [value]="l.id">{{l.index+1}} · {{l.name}} · {{l.pack}}</option>}
+          </select></label>
+          <label class="field">Shipment<select [(ngModel)]="e.shipment"><option value="">Whole order</option>
+            @for(s of loads();track s.id){<option [value]="s.id">Shipment {{s.serial||$index+1}} · {{s.quantity}} MT · {{s.booking||s.containers}}</option>}
+          </select></label>
+          <label class="field full">Notes<input [(ngModel)]="e.note" placeholder="Supplier, invoice or cost details"></label>
+        </article>
+      }
+    </section>
+  </fieldset>
+  @if(detail();as d){
+    <section class="card">
+      <div class="card-header"><h2>Cost comparison</h2><small>USD · Positive cost variance means over budget</small></div>
+      <div class="table-wrap"><table><thead><tr><th>Category</th><th>Estimate</th><th>Recorded</th><th>Recorded − estimate</th><th>Cost used</th></tr></thead>
+        <tbody>@for(c of d.breakdown;track c.category){
+          @if(c.estimate || c.spent){<tr><td>{{c.category}}</td><td>{{c.estimate|currency:'USD'}}</td><td>{{c.spent|currency:'USD'}}</td><td [class.bad]="c.variance>0.005">{{c.variance|currency:'USD'}}</td><td>{{c.cost|currency:'USD'}}</td></tr>}
+        }</tbody><tfoot><tr><th>Total</th><th>{{d.total.estimate|currency:'USD'}}</th><th>{{d.total.spent|currency:'USD'}}</th><th>{{d.total.spent-d.total.estimate|currency:'USD'}}</th><th>{{d.total.cost|currency:'USD'}}</th></tr></tfoot>
+      </table></div>
+    </section>
+  }
+}
+@if(rows().length){
+  <section class="card">
+    <div class="card-header"><h2>Profit breakdown</h2>
+      <label class="field">Group by<select [ngModel]="group()" (ngModelChange)="group.set($event)">
+        @for(g of groups;track g){<option [value]="g">{{g[0].toUpperCase()+g.slice(1)}}</option>}
+      </select></label>
+      <button class="button compact" (click)="exportReport()">Download CSV</button>
+    </div>
+    <div class="table-wrap"><table class="profits">
+      <thead><tr><th>{{group()}}</th><th>MT</th><th>Sales</th><th>Cost</th><th>Est. profit</th><th>Profit</th><th>Margin</th><th>Profit/MT</th></tr></thead>
+      <tbody>@for(r of grouped();track r.name){
+        <tr><td>@if(!id && (group()==='order'||group()==='shipment')){<a [routerLink]="['/orders',r.id,'costing']">{{r.name}}</a><br><small>{{r.buyer}}</small>}@else{<b>{{r.name}}</b>}
+          <br><small>{{r.closed?'Actual':'Projected'}}</small></td>
+          <td>{{r.mt|number:'1.0-6'}}</td><td>{{r.sales|currency:'USD'}}</td><td>{{r.cost|currency:'USD'}}</td><td>{{r.planned|currency:'USD'}}</td><td [class.bad]="r.profit<0"><b>{{r.profit|currency:'USD'}}</b></td><td>{{r.margin===null?'—':(r.margin|number:'1.2-2')+'%'}}</td><td>{{r.perMt|currency:'USD'}}</td></tr>
+      }</tbody>
+    </table></div>
+    <div class="card-body"><small>Shared expenses are split by net weight within the selection. Sales adjustments follow quoted line values. Unallocated quantity stays in the order total. FX impact compares PKR entries with the original quotation rate. All results are in USD.</small></div>
+  </section>
+}
+@if(id){
+  <footer class="card actions" aria-live="polite">
+    @if(error()||issue()){<span class="notice danger">{{error()||issue()}}</span>}
+    @else if(notice()){<span class="badge success">{{notice()}}</span>}
+    @else if(dirty){<small>Unsaved costs</small>}
+    @if(sheet.closed){<button class="button" [disabled]="busy()" (click)="save('reopen')">Reopen costing</button>}
+    @else {
+      <button class="button" [disabled]="busy()||!dirty" (click)="reset()">Discard changes</button>
+      <button class="button primary" [disabled]="busy()||!!issue()||!dirty" (click)="save('save')">Save costs</button>
+      <button class="button" [disabled]="busy()||!!issue()||!sheet.entries.length" (click)="save('close')">Close costing</button>
+    }
+  </footer>
+}
+</div>
+}

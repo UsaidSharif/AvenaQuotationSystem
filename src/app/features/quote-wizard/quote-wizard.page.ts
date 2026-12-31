@@ -1,4 +1,12 @@
 import { CurrencyPipe, DecimalPipe } from '@angular/common';
+import { Allocation, QuoteLine } from '../../core/models/domain.models';
+import { mixedCost, mt } from '../../core/services/mixed-quote';
+import { shipmentPacking } from '../../core/services/quotation-calculator.service';
+
+interface ItemDraft {
+  id:string; productId:string; supplierPriceId:string; packagingId:string;
+  quantity:number; profit:number|null; share:number;
+}
 import { ChangeDetectionStrategy, Component, HostListener, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { compareSuppliers } from '../../core/services/supplier-comparison';
 import { FormBuilder, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
@@ -49,6 +57,8 @@ export class QuoteWizardPage implements OnInit {
   revisionSourceNo = '';
 
   readonly form = this.fb.nonNullable.group({
+    items:this.fb.nonNullable.control<ItemDraft[]>([]),
+    allocation:['weight' as Allocation],
     quoteDate: [todayIso(), Validators.required],
     validityDays: [3, [Validators.required, Validators.min(1)]],
     buyerId: ['', Validators.required],
@@ -158,7 +168,6 @@ export class QuoteWizardPage implements OnInit {
     this.applyDefaultValues();
     this.refreshTerms();
     this.loadRequestedQuotation();
-    this.restoreDraft();
     this.previousTerms = this.standardTerms();
 
     this.form.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
@@ -166,7 +175,6 @@ export class QuoteWizardPage implements OnInit {
       this.invalidField.set('');
       this.refreshTerms();
       this.recalculate();
-      this.rememberDraft();
     });
     this.form.controls.productId.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(productId => {
       const matches = this.store.supplierPrices().filter(item => item.productId === productId);
@@ -237,6 +245,11 @@ export class QuoteWizardPage implements OnInit {
       parts, packaging: this.selectedPackaging(), currency: f.quoteCurrency, place: f.incotermNamedPlace,
       plan: this.defaultShipmentPlan(), sample: this.selectedProduct()?.referenceSample,
     });
+    if(this.items.length) {
+      generated.qualityPackingInspectionTerms=generated.qualityPackingInspectionTerms
+        .replace(/^Packaging:.*$/m,'Packaging: Follow the size, branding, artwork and packing specifications for each line in Annex A.')
+        .replace(/^Reference sample:.*$/m,'Reference sample: As specified for each product in Annex A.');
+    }
     generated.incotermNamedPlace = this.defaultNamedPlace();
     return generated;
   }
@@ -388,44 +401,13 @@ export class QuoteWizardPage implements OnInit {
     return this.existingQuoteNumber || this.store.nextQuoteNumber(this.form.controls.quoteDate.value, this.form.controls.tradeTerm.value);
   }
 
-  readonly recovery = signal('');
   readonly finalIssues = signal<string[]>([]);
-  private draftKey = '';
-
-  private restoreDraft(): void {
-    this.draftKey = 'avena:quote:' + this.store.sessionRevision + ':' + this.router.url;
-    try {
-      const saved = sessionStorage.getItem(this.draftKey);
-      if (!saved) return;
-      if (!confirm('Restore unsaved quotation edits from this tab? Cancel discards them.')) {
-        sessionStorage.removeItem(this.draftKey);
-        return;
-      }
-      this.form.patchValue(JSON.parse(saved), { emitEvent: false });
-      this.form.markAsDirty();
-      this.recovery.set('Unsaved edits restored. Save to add them to your records.');
-    } catch { this.recovery.set('Draft recovery unavailable. Save before leaving.'); }
-  }
-
-  private rememberDraft(): void {
-    if (!this.form.dirty) return;
-    try {
-      sessionStorage.setItem(this.draftKey, JSON.stringify(this.form.getRawValue()));
-      this.recovery.set('Unsaved edits recoverable after refresh in this tab.');
-    } catch { this.recovery.set('Draft recovery unavailable. Save before leaving.'); }
-  }
-
-  private discardDraft(): void {
-    try { sessionStorage.removeItem(this.draftKey); } catch { /* Storage disabled. */ }
-    this.form.markAsPristine();
-    this.recovery.set('');
-  }
 
   canLeave(): boolean {
     if (this.saving()) return false;
     if (!this.form.dirty) return true;
     if (!confirm('Discard unsaved quotation edits and leave?')) return false;
-    this.discardDraft();
+    this.form.markAsPristine();
     return true;
   }
 
@@ -454,7 +436,69 @@ export class QuoteWizardPage implements OnInit {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
+  readonly lines=signal<QuoteLine[]>([]);
+  readonly lineError=signal('');
+  get items(){return this.form.controls.items.value;}
+  suppliersFor(id:string){return this.store.supplierPrices().filter(x=>x.productId===id);}
+  addLine(){
+    const f=this.form.getRawValue();
+    const rows=this.items.slice();
+    if(!rows.length) rows.push({id:createId('line'),productId:f.productId,supplierPriceId:f.supplierPriceId,
+      packagingId:f.packagingId,quantity:mt(f.containers*f.netMtPerContainer),profit:null,share:100});
+    const last=rows[rows.length-1];
+    rows.push({...last,id:createId('line'),quantity:0,profit:null,share:0});
+    this.setLines(rows);
+  }
+  updateLine(index:number,patch:Partial<ItemDraft>){
+    if(patch.productId) patch.supplierPriceId=this.suppliersFor(patch.productId)[0]?.id ?? '';
+    this.setLines(this.items.map((r,i)=>i===index?{...r,...patch}:r));
+  }
+  removeLine(index:number){this.setLines(this.items.filter((_,i)=>i!==index));}
+  private setLines(rows:ItemDraft[]){
+    const first=rows[0];
+    this.form.markAsDirty();
+    if(first) {
+      this.form.patchValue({productId:first.productId,supplierPriceId:first.supplierPriceId,packagingId:first.packagingId},{emitEvent:false});
+      if(rows.length===1 && first.profit!=null){
+        const scenario=this.form.controls.scenario.value;
+        const key=scenario==='Minimum'?'minimumProfitPercent':scenario==='Premium'?'premiumProfitPercent':'targetProfitPercent';
+        this.form.controls[key].setValue(first.profit,{emitEvent:false});
+      }
+      const qty=mt(rows.reduce((n,r)=>n+(r.quantity||0),0));
+      this.form.controls.netMtPerContainer.setValue(qty/Math.max(1,this.form.controls.containers.value),{emitEvent:false});
+    }
+    this.form.controls.items.setValue(rows.length===1?[]:rows);
+  }
+  private resolveItems(){
+    const rows=this.items.map(row=>({...row,product:this.store.products().find(x=>x.id===row.productId)!,
+      supplier:this.suppliersFor(row.productId).find(x=>x.id===row.supplierPriceId)!,
+      packaging:this.store.packaging().find(x=>x.id===row.packagingId)!}));
+    const basis=this.form.controls.allocation.value;
+    for(const [i,r] of rows.entries()){
+      const prefix='Line '+(i+1)+' · ';
+      let issue='';
+      if(!r.product||!r.supplier||!r.packaging) issue='Select a product, matching supplier and packaging.';
+      else if(!(r.quantity>0)||mt(r.quantity)!==r.quantity) issue='Enter a positive quantity in MT, up to six decimals.';
+      else if(!(r.packaging.retailBagKg>0)) issue='Check the package weight.';
+      else if(r.profit!=null && (!Number.isFinite(r.profit)||r.profit<0||r.profit>=100)) issue='Enter a profit percentage from 0 to below 100.';
+      else if(basis==='volume' && !(shipmentPacking(r.quantity,r.packaging).totalCargoVolumeCbm>0)) issue='Volume allocation needs package dimensions.';
+      else if(basis==='manual' && !(r.share>0)) issue='Enter a positive share of common costs.';
+      if(issue){this.lineError.set(prefix+issue);return [];}
+    }
+    if(basis==='manual' && rows.length && Math.abs(rows.reduce((n,r)=>n+r.share,0)-100)>0.000001){
+      this.lineError.set('Shared cost percentages must total 100%.');return [];
+    }
+    return rows;
+  }
+
   recalculate(): void {
+    this.lines.set([]);
+    this.lineError.set('');
+    const rows=this.resolveItems();
+    if(this.items.length){
+      if(!rows.length){this.calculation.set(null);return;}
+      this.form.controls.netMtPerContainer.setValue(mt(rows.reduce((n,r)=>n+r.quantity,0))/Math.max(1,this.form.controls.containers.value),{emitEvent:false});
+    }
     const product = this.selectedProduct();
     const supplier = this.selectedSupplier();
     const packaging = this.selectedPackaging();
@@ -463,6 +507,10 @@ export class QuoteWizardPage implements OnInit {
     if (!product || !supplier || !packaging || !logistics || !agent) {
       this.calculation.set(null);
       return;
+    }
+    if(rows.length){
+      const {lines,result}=mixedCost(this.calculator,this.buildInput(),{product,supplier,packaging,logistics,agent,settings:this.store.settings()},rows,this.form.controls.allocation.value);
+      this.lines.set(lines);this.calculation.set(result);return;
     }
     this.calculation.set(this.calculator.calculate(this.buildInput(), {
       product, supplier, packaging, logistics, agent, settings: this.store.settings(),
@@ -536,6 +584,7 @@ export class QuoteWizardPage implements OnInit {
     const document = this.buildDocumentDetails();
     const record: QuotationRecord = {
       id: this.existingId || createId('quote'),
+      ...(this.lines().length?{lines:structuredClone(this.lines()),allocation:this.form.controls.allocation.value}:{}),
       createdAt: this.existingId ? (this.store.findQuotation(this.existingId)?.createdAt ?? timestamp) : timestamp,
       updatedAt: timestamp,
       quoteNumber: this.previewQuoteNumber(),
@@ -579,7 +628,7 @@ export class QuoteWizardPage implements OnInit {
     this.saving.set(true);
     try {
       await this.store.saveQuotation(record);
-      this.discardDraft();
+      this.form.markAsPristine();
       this.saving.set(false);
       await this.router.navigate(['/quotes', record.id, 'print']);
     } catch (error: unknown) {
@@ -630,6 +679,9 @@ export class QuoteWizardPage implements OnInit {
     const copyId = this.route.snapshot.queryParamMap.get('copy');
     const source = this.store.findQuotation(editId || copyId || '');
     if (!source) return;
+    if(source.lines?.length) this.form.patchValue({allocation:source.allocation ?? 'weight',
+      items:source.lines.map(l=>({id:l.id,productId:l.product.id,supplierPriceId:l.supplier.id,packagingId:l.packaging.id,
+        quantity:l.quantity,profit:l.profit,share:l.share}))},{emitEvent:false});
 
     const document = source.document ?? createDefaultQuotationDocument(source.input.paymentTerms, source.input.shipmentDays, source.input.tradeTerm, source.input.paymentMethod);
     if (editId && this.store.isQuotationLocked(source)) {
@@ -810,6 +862,7 @@ export class QuoteWizardPage implements OnInit {
           return this.problem(i, 'revisionNo', 'This quotation number and revision already exist. Choose another revision.');
       }
       if (i === 1) {
+        if(this.lineError()) return this.problem(i,'items',this.lineError());
         if (!this.selectedProduct()) return this.problem(i, 'productId', 'Select an available product.');
         if (this.selectedSupplier()?.productId !== f.productId.value) return this.problem(i, 'supplierPriceId', 'Choose a supplier price for this product.');
         if (!this.selectedPackaging()) return this.problem(i, 'packagingId', 'Choose available packaging.');

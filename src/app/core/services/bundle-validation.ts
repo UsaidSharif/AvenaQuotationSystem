@@ -1,5 +1,7 @@
 import { BackupBundle, QuotationRecord } from '../models/domain.models';
 import { localDay, partialAllowed, trackingError } from './order-tracking';
+import { allocationError, mt } from './mixed-quote';
+import { costError } from './profitability';
 import { splitError, splitWording } from '../../shared/utils/commercial-terms';
 import { linkedTypes, documentStatus } from '../../shared/utils/document-identifiers';
 
@@ -175,7 +177,16 @@ const shapes: Record<string, Record<string, string>> = {
     "CommissionAgent": "agent",
     "CompanyProfile": "company"
   },
+  "QuoteLine": {
+    "string":"id",
+    "number":"quantity share",
+    "Product":"product",
+    "SupplierPrice":"supplier",
+    "PackagingOption":"packaging",
+    "QuoteCalculation":"calculation"
+  },
   "QuotationRecord": {
+    "QuoteLine[]":"lines?",
     "BaseRecord": "",
     "string": "quoteNumber lockedAt? revisionOfId? revisionRootId? notes",
     "QuoteStatus": "status",
@@ -224,6 +235,21 @@ function check(value: unknown, type: string, path: string): void {
       }
     }
     if (type === 'BaseRecord' && !String(record['id']).trim()) throw new Error('Missing ID in ' + path);
+    if (type === 'QuotationRecord') {
+      const q=value as QuotationRecord;
+      if(q.lines){
+        const lines=q.lines;
+        if(lines.length<2 || !['weight','volume','value','manual'].includes(q.allocation ?? '') ||
+          new Set(lines.map(l=>l.id)).size!==lines.length ||
+          lines.some(l=>!l.id || l.quantity<=0 || mt(l.quantity)!==l.quantity || l.product.id!==l.supplier.productId ||
+            l.calculation.loading.totalNetMt!==l.quantity || (l.profit!==null && (!Number.isFinite(l.profit)||l.profit<0||l.profit>=100)) ||
+            Math.abs(l.quantity*l.calculation.quotedPriceUsdPerMt-l.calculation.invoiceTotalUsd)>0.00001) ||
+          mt(lines.reduce((n,l)=>n+l.quantity,0))!==q.calculation.loading.totalNetMt ||
+          Math.abs(lines.reduce((n,l)=>n+l.share,0)-100)>0.00001 ||
+          Math.abs(lines.reduce((n,l)=>n+l.calculation.invoiceTotalUsd,0)-q.calculation.invoiceTotalUsd)>0.00001)
+          throw new Error('Invalid product lines or totals in '+path);
+      }
+    }
     if (type === 'CompanyProfile') {
       for (const key of ['logoImage','signatureImage']) {
         const image = record[key];
@@ -271,9 +297,19 @@ export function validateBundle(bundle: BackupBundle): void {
       if (orders.has(number) || orderedQuotes.has(reference)) throw new Error('Duplicate sales order in file.');
       orders.add(number);
       orderedQuotes.add(reference);
+      if(quote.order.costing!==undefined){
+        const problem=costError(quote,quote.order.costing);
+        if(problem)throw new Error(number+' · '+problem);
+      }
       if (quote.order.tracking !== undefined) {
         const error = trackingError(quote.order.tracking, quote.calculation.loading.totalNetMt, partialAllowed(quote.document.partialShipment), localDay());
         if (error) throw new Error(number + ' · ' + error);
+        const loads=quote.order.tracking.shipments;
+        const issue=allocationError(quote.lines,loads);
+        if(issue) throw new Error(issue);
+        for(const load of loads) for(const saved of [load.issued?.invoice,load.issued?.packing]){
+          if(saved && JSON.stringify(saved.amounts)!==JSON.stringify(load.amounts)) throw new Error('Issued product quantities differ from shipment.');
+        }
       }
     }
     if (quote.documentHistory !== undefined && (!Array.isArray(quote.documentHistory) || quote.documentHistory.some(e =>

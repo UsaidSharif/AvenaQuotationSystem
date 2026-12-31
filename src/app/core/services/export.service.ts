@@ -1,4 +1,5 @@
 import { Injectable } from '@angular/core';
+import { lineSummary } from './mixed-quote';
 import { QuotationRecord } from '../models/domain.models';
 
 @Injectable({ providedIn: 'root' })
@@ -8,7 +9,7 @@ export class ExportService {
       ['Quote No','Revision','Document Status','Locked','Date','Buyer','Country','Product','Crop Year','MOQ MT','Term','Named Place','Shipment Mode','POL','POD','Payment Method','Payment Terms','Tenor Days','Scenario','Containers / Lots','Net MT','USD/MT','Total USD','Margin %','Status'],
       ...quotes.map(q => [
         q.quoteNumber, q.document.revisionNo, q.document.documentStatus, q.isLocked ? 'Yes' : 'No', q.input.quoteDate, q.snapshots.buyer.companyName, q.snapshots.buyer.country,
-        `${q.snapshots.product.variety} ${q.snapshots.product.process}`, q.snapshots.product.cropYear, q.snapshots.product.moqMt,
+        lineSummary(q), q.lines?.map(l=>l.product.cropYear).join(' / ') ?? q.snapshots.product.cropYear, q.lines?.map(l=>l.product.moqMt).join(' / ') ?? q.snapshots.product.moqMt,
         q.input.tradeTerm, q.document.incotermNamedPlace, q.input.containerType,
         q.snapshots.logistics.portOfLoading, q.snapshots.logistics.portOfDischarge,
         q.input.paymentMethod, q.input.paymentTerms, q.input.paymentTenorDays, q.input.scenario,

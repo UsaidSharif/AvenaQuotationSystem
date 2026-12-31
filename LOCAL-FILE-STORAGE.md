@@ -1,22 +1,13 @@
-# Working data and backups in v2.3
+# Using one Avena data file
 
-Each browser profile keeps one working session per site in IndexedDB. It includes company and bank details, master data and saved quotations. Switching browser profiles, computers or site addresses does not transfer that session.
+Open the same JSON file in desktop Chrome or Edge each time you start or refresh the app. Allow editing. Only create a new file if you are starting from scratch.
 
-## Save and recover
+Use each form’s Save button. Status changes and other actions that update records also write directly to the file. Wait for **Saved** in the header before closing the tab. The app checks the written file before confirming. Unsubmitted form fields disappear when the page closes.
 
-- Save your edits before closing. **Close session** keeps saved records and the current disk link. Choose **Resume saved session** to reopen them.
-- **Download backup** exports a complete JSON copy. Keep dated copies outside the browser, especially before clearing site data or replacing a session. The quotation CSV is only a register.
-- **Open existing data file** and **Import other file** validate the selected JSON before asking to replace the working session. Confirming replaces the previous browser copy, including a closed session. The imported file stays unlinked.
-- **Create new data file** starts a browser session with demo records. To create a disk copy, use **Link disk file** or **Download backup**.
+Use one editor at a time. When switching browsers, open the same file at the same path. An already open tab does not refresh automatically. If the file changed elsewhere, copy any unfinished work, reload, reopen the file and reapply your edits. If access was denied, allow editing and retry.
 
-## Optional disk copy
+The app keeps no browser copy of new records, file links or drafts and creates no backups. The offline cache contains app assets only.
 
-Use **Data File & Backups → Link disk file** in Chrome or Edge on HTTPS or localhost. Select a new file or a file you intend to overwrite. Linking writes the browser copy to disk. To read an existing file, import it first.
+## Recover a quotation from the previous version
 
-The browser and disk save times are separate. If a disk update fails, the browser copy remains available. Retry with **Save now** or download a backup. Avoid editing the linked JSON externally while working.
-
-## Upgrading and working in several tabs
-
-Close older versions in other tabs before using v2.3. Older browser sessions remain available. For safety, v2.3 ignores disk links created by earlier releases. Check your records and link the intended file again.
-
-If another tab saves first, a stale tab cannot overwrite its changes. Copy any unsaved edits, reload, and reapply them to the current records. This protection applies within the same browser profile and site.
+In the original browser profile at the original site, open the app with `?recover=1` appended to the home address. Select the original file. The app checks the previous browser database in read-only mode. It offers missing quotations for the same filename and company individually. Confirm only the ones you want. It skips matching IDs and quotation number/revision pairs, and leaves previous browser data untouched. It does not migrate other master data or unsaved form fields.

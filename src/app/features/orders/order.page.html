@@ -2,8 +2,11 @@
   @if(q.order; as order) {
     <header class="page-heading">
       <div><a routerLink="/orders">← Orders &amp; shipments</a><h1>{{ order.number }}</h1>
-        <p>{{ q.snapshots.buyer.companyName }} · {{ q.snapshots.product.variety }} · {{ q.input.tradeTerm }} · {{ q.snapshots.logistics.portOfLoading }} → {{ q.snapshots.logistics.portOfDischarge }}</p></div>
-      <a class="button" [routerLink]="['/quotes',q.id,'print']">View quotation &amp; documents</a>
+        <p>{{ q.snapshots.buyer.companyName }} · {{ lineSummary(q) }} · {{ q.input.tradeTerm }} · {{ q.snapshots.logistics.portOfLoading }} → {{ q.snapshots.logistics.portOfDischarge }}</p></div>
+      <div class="actions">
+        <a class="button primary" [routerLink]="['/orders',q.id,'costing']">Actual costing</a>
+        <a class="button" [routerLink]="['/quotes',q.id,'print']">View quotation &amp; documents</a>
+      </div>
     </header>
     <fieldset [disabled]="busy()" class="grid">
       <section class="card">
@@ -30,7 +33,17 @@
             @if(!s.departed && !s.issued){<button class="button compact danger" (click)="draft.shipments.splice(i,1)">Remove shipment</button>}
           </div>
           <div class="card-body form-grid three">
-            <label class="field">Quantity (MT)<input type="number" min="0" step="any" [(ngModel)]="s.quantity" [readonly]="!partial || !!s.issued"></label>
+            @if(q.lines){
+              <div class="field full"><b>Products in this shipment · {{s.quantity}} MT</b>
+              @for(line of q.lines;track line.id;let j=$index){
+                <label class="field">{{line.product.variety}} {{line.product.process}} · {{line.packaging.description}} · {{line.packaging.retailBagKg}} kg · MT
+                  <input class="line-amount" type="number" min="0" step="any" [ngModel]="s.amounts?.[j]" (ngModelChange)="changeAmount(s,j,$event)" [readonly]="!partial || !!s.issued">
+                  <small>{{line.quantity}} MT ordered · {{remainingLine(j)}} MT unallocated</small>
+                </label>
+              }</div>
+            } @else {
+              <label class="field">Quantity (MT)<input type="number" min="0" step="any" [(ngModel)]="s.quantity" [readonly]="!partial || !!s.issued"></label>
+            }
             @for(f of fields;track f[0]){<label class="field">{{ f[1] }}<input [(ngModel)]="s[f[0]]"></label>}
             @for(f of dates;track f[0]){<label class="field">{{ f[1] }}<input type="date" [(ngModel)]="s[f[0]]" [attr.max]="$index>=2 ? today : null"></label>}
             <label class="field">Transport mode<input [(ngModel)]="s.mode"></label>

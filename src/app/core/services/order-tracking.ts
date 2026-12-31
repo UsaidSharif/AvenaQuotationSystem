@@ -13,6 +13,7 @@ function shipmentFields(id: string, quantity: number) {
     etd:'', eta:'', departed:'', arrived:'', delivered:'', location:'', notes:'' };
 }
 type Load = ReturnType<typeof shipmentFields> & {
+  amounts?: number[];
   marks?: string; mode?: string; stuffing?: string; vgm?: number;
 };
 export type Shipment = Load & {

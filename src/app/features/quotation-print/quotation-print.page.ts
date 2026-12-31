@@ -1,4 +1,6 @@
 import { CurrencyPipe, DatePipe, DecimalPipe } from '@angular/common';
+import { NgTemplateOutlet } from '@angular/common';
+import { lineRecords } from '../../core/services/mixed-quote';
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { PrintableDocumentType, QuotationRecord } from '../../core/models/domain.models';
@@ -13,12 +15,13 @@ import {
 } from '../../shared/utils/document-identifiers';
 
 @Component({
-  imports: [RouterLink, CurrencyPipe, DatePipe, DecimalPipe],
+  imports: [RouterLink, CurrencyPipe, DatePipe, DecimalPipe, NgTemplateOutlet],
   templateUrl: './quotation-print.page.html',
   styleUrls: ['./quotation-print.page.scss', './document-tools.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class QuotationPrintPage implements OnInit {
+  readonly lineRecords=lineRecords;
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   readonly store = inject(AppStoreService);

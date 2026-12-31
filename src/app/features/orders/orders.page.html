@@ -1,6 +1,6 @@
 <header class="page-heading">
   <div><h1>Orders &amp; shipments</h1><p>Track production, departures and deliveries from accepted quotations.</p></div>
-  <a class="button" routerLink="/quotes">View quotations</a>
+  <div class="actions"><a class="button primary" routerLink="/profitability">Profitability</a><a class="button" routerLink="/quotes">View quotations</a></div>
 </header>
 <div class="grid">
   @if (eligible().length) {
@@ -21,7 +21,7 @@
   @for (r of groups().get(filter()); track r.q.id) {
     <a class="card card-body order-row" [routerLink]="['/orders',r.q.id]">
       <div><strong>{{ r.order.number }}</strong><b>{{ r.q.snapshots.buyer.companyName }}</b>
-        <small>PO {{ r.order.buyerReference || 'pending' }} · {{ r.q.snapshots.product.variety }}</small></div>
+        <small>PO {{ r.order.buyerReference || 'pending' }} · {{ lineSummary(r.q) }}</small></div>
       <div><b>{{ r.q.calculation.invoiceTotalUsd | currency:'USD':'code' }}</b>
         <span>{{ r.delivered }} / {{ r.total }} MT delivered</span>
         <progress [value]="r.delivered" [max]="r.total" aria-label="Delivered quantity"></progress></div>

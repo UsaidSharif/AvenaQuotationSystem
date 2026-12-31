@@ -23,13 +23,12 @@
     <p>Each quotation number counts once. The highest non-draft revision takes priority over drafts. Quoted value includes all non-draft statuses. Open pipeline includes sent and negotiating quotes through their expiry date.</p>
     <p>Accepted value reflects the current status by quotation date. It does not confirm payment. Estimated profit uses the saved costs and commission on accepted quotations. Margin is total estimated profit divided by accepted value.</p>
   </details>
-  <a routerLink="/backup" [class.loss]="store.diskWarning()">{{ store.diskStatus() }} →</a>
 </div>
 @if (!all().length) {
   <section class="card empty-state">
     <h2>Prepare your first quotation</h2>
     <p>Check your company details, mill prices, packaging costs and freight rates before quoting.</p>
-    <div class="actions"><a class="button" routerLink="/settings">Company details</a><a class="button" routerLink="/master-data">Master data</a><a class="button" routerLink="/backup">Data file & backups</a></div>
+    <div class="actions"><a class="button" routerLink="/settings">Company details</a><a class="button" routerLink="/master-data">Master data</a></div>
   </section>
 } @else {
   <div class="overview">

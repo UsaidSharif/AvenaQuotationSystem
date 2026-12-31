@@ -1,6 +1,5 @@
 import { ChangeDetectionStrategy, Component, HostListener, inject, signal } from '@angular/core';
-import { NavigationStart, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AppStoreService } from './core/services/app-store.service';
 import { PwaUpdateService } from './core/services/pwa-update.service';
 
@@ -17,52 +16,42 @@ export class App {
   readonly menuOpen = signal(false);
   readonly online = signal(navigator.onLine);
   readonly fileBusy = signal(false);
-  readonly fileMessage = signal('');
   readonly fileError = signal('');
 
-  constructor() {
-    inject(Router).events.pipe(takeUntilDestroyed()).subscribe(event => {
-      if (event instanceof NavigationStart) {
-        this.fileMessage.set('');
-        this.fileError.set('');
-        this.store.importNotice.set('');
-      }
-    });
-    void this.store.initialize();
+  @HostListener('window:beforeunload', ['$event'])
+  warnDuringSave(event: BeforeUnloadEvent): void {
+    if (this.store.fileBusy()) event.preventDefault();
   }
 
   toggleMenu(): void { this.menuOpen.update(value => !value); }
   closeMenu(): void { this.menuOpen.set(false); }
 
-  resumeSession(): Promise<void> {
-    return this.runFileAction(() => this.store.resumeSession(), 'Saved session resumed.');
-  }
+  readonly recovering = new URLSearchParams(location.search).get('recover') === '1';
+  readonly recoveryResult = signal('');
 
-  async openDataFile(): Promise<void> {
-    await this.runFileAction(
-      () => this.store.openDataFile(),
-      'Data file opened. Work is saved in this browser; use Download backup for a JSON copy.',
-    );
+  openDataFile() {
+    return this.runFileAction(async () => {
+      await this.store.openDataFile();
+      if (this.recovering) {
+        try {
+          this.recoveryResult.set(await this.store.recoverEarlierQuotes());
+        } catch (error) {
+          this.recoveryResult.set('Recovery failed. ' + (error instanceof Error ? error.message : 'Check the original browser.'));
+        }
+      }
+    });
   }
-
-  async createDataFile(): Promise<void> {
-    await this.runFileAction(
-      () => this.store.createNewDataFile(),
-      'New data session created. Use Download backup to keep a JSON copy on disk.',
-    );
-  }
+  createDataFile() { return this.runFileAction(() => this.store.createNewDataFile()); }
 
   @HostListener('window:online') setOnline(): void { this.online.set(true); }
   @HostListener('window:offline') setOffline(): void { this.online.set(false); }
 
-  private async runFileAction(action: () => Promise<void>, successMessage: string): Promise<void> {
+  private async runFileAction(action: () => Promise<void>): Promise<void> {
     this.fileError.set('');
-    this.fileMessage.set('');
     try {
       const pending = action();
       this.fileBusy.set(true);
       await pending;
-      this.fileMessage.set(successMessage);
     } catch (error: unknown) {
       if (!this.store.isFilePickerCancellation(error)) {
         this.fileError.set(error instanceof Error ? error.message : 'Unable to access the selected data file.');

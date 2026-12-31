@@ -1,0 +1,24 @@
+:host {display:block;min-width:0;overflow-wrap:anywhere}
+.grid,.grid>*,.field,select,input {min-width:0;max-width:100%}
+.grid {grid-template-columns:minmax(0,1fr)}
+fieldset{margin:0;padding:0;border:0}
+fieldset[disabled] :is(select,input){opacity:1;color:var(--ink);background:#f4f7f5}
+.card-header,.actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+h2,p{margin:0} h2{font-size:1.14rem}
+small{color:#526a62}
+.numbers {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:18px 0}
+.numbers>div {background:#f1f6f3;border-radius:10px;padding:15px;display:grid;gap:6px;align-content:start}
+.numbers strong{font-size:clamp(1rem,1.5vw,1.45rem)}
+.numbers .result {background:var(--green);color:white;font-size:.83rem}
+.numbers .result small {color:#d1e6dc}
+.numbers .loss {background:#8e2118}
+.bad {color:var(--danger);font-weight:700}
+.expense {border-bottom:1px solid var(--line)}
+td:not(:first-child),th:not(:first-child){text-align:right;white-space:nowrap}
+th:first-child,td:first-child{min-width:156px;text-align:left}
+.profits a {color:var(--green);font-weight:750;text-decoration:underline}
+.card-body>small,.card-body>.notice{display:block;margin-top:10px}
+footer {padding:12px;position:sticky;bottom:0;z-index:2;justify-content:flex-end}
+footer span,footer small {margin-right:auto}
+@media(max-width:1130px){.numbers{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.numbers{grid-template-columns:1fr 1fr;gap:6px}.numbers>div{padding:10px}.card-body{padding:12px}footer{gap:6px}footer .button{font-size:.8rem;padding:8px}input[type=date]{appearance:none}}

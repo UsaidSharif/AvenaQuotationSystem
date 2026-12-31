@@ -59,6 +59,6 @@ export function pdfName(q: QuotationRecord, type: PrintableDocumentType): string
 }
 
 export function freezeDocument(record: QuotationRecord): QuotationRecord {
-  const { frozen, documentHistory, ...snapshot } = record;
+  const { frozen, documentHistory, order, ...snapshot } = record;
   return structuredClone(snapshot);
 }

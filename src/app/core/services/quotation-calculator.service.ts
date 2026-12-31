@@ -58,7 +58,7 @@ interface CalculationLookups {
 
 @Injectable({ providedIn: 'root' })
 export class QuotationCalculatorService {
-  calculate(rawInput: QuotationInput, data: CalculationLookups): QuoteCalculation {
+  calculate(rawInput: QuotationInput, data: CalculationLookups, allocation?: {quantity:number; share:number; freight:number}): QuoteCalculation {
     const warnings: string[] = [];
     const nonNegative = (value: unknown, label: string): number => {
       if (typeof value !== 'number' || !Number.isFinite(value)) {
@@ -150,7 +150,7 @@ export class QuotationCalculatorService {
     };
 
     const quoteDate = new Date(`${input.quoteDate}T00:00:00`);
-    const totalNetMt = Math.max(0, input.containers) * Math.max(0, input.netMtPerContainer);
+    const totalNetMt = allocation?.quantity ?? Math.max(0, input.containers) * Math.max(0, input.netMtPerContainer);
     const { totalNetKg, totalBags, totalCartons, totalMasterBags, totalPackagingTareKg, outerPackType, outerPackTareKg, outerPackVolumeCbm, totalCargoVolumeCbm } = shipmentPacking(totalNetMt, packaging);
     const grossCargoPerContainerKg = input.containers > 0
       ? (totalNetKg + totalPackagingTareKg) / input.containers : 0;
@@ -205,6 +205,8 @@ export class QuotationCalculatorService {
       + logistics.originCharges.certificatesPkr
       + logistics.originCharges.inspectionPkr
       + logistics.originCharges.additionalPkr;
+    // Apportion fixed costs only after computing physical quantities.
+    if (allocation) input.containers *= allocation.share;
     const originChargesPkr = originPerContainerPkr * input.containers;
     const localChargesPkr = originChargesPkr;
     const baseGoodsPkr = productAndProcessingPkr + packagingPkr;
@@ -225,7 +227,7 @@ export class QuotationCalculatorService {
       logistics.lclFreightUsdPerMt * totalNetMt,
       logistics.minimumLclFreightUsd * input.containers,
     );
-    const freightUsd = isLcl
+    const freightUsd = allocation ? allocation.freight * allocation.share : isLcl
       ? (lclVariableFreightUsd > 0 ? lclVariableFreightUsd : logistics.oceanFreightUsd * input.containers)
         + logistics.freightSurchargeUsd * input.containers
       : (logistics.oceanFreightUsd + logistics.freightSurchargeUsd) * input.containers;
@@ -260,7 +262,7 @@ export class QuotationCalculatorService {
       ? (partError ? 0 : input.paymentParts!.reduce((sum,p) => sum + p.days * p.percent / 100, 0))
       : input.paymentTenorDays * input.balancePercent / 100;
     const paymentFinancingUsd = selectedTermBaseCostUsd * input.paymentFinancingAnnualPercent / 100 * weightedDays / 365;
-    const paymentBankChargesUsd = input.paymentBankChargesUsd;
+    const paymentBankChargesUsd = input.paymentBankChargesUsd * (allocation?.share ?? 1);
     const paymentRiskBufferUsd = selectedTermBaseCostUsd * input.paymentRiskBufferPercent / 100;
     const paymentCostsUsd = paymentFinancingUsd + paymentBankChargesUsd + paymentRiskBufferUsd;
     const selectedTermCostUsd = selectedTermBaseCostUsd + paymentCostsUsd;

@@ -11,6 +11,8 @@ import {
 } from '../models/domain.models';
 import { QuotationCalculatorService } from './quotation-calculator.service';
 import { compareSuppliers } from './supplier-comparison';
+import { allocationError, mixedCost, mixedShipment } from './mixed-quote';
+import type { QuotationRecord } from '../models/domain.models';
 
 type CalculationLookups = Parameters<QuotationCalculatorService['calculate']>[1];
 
@@ -221,6 +223,24 @@ function numericLeaves(value: unknown): number[] {
 
 describe('QuotationCalculatorService', () => {
   const calculator = new QuotationCalculatorService();
+  for (const basis of ['weight','volume','value','manual'] as const) {
+    it('counts shared charges once with '+basis+' allocation',()=>{
+      const data=lookups();
+      const args=input({paymentBankChargesUsd:65});
+      const items=[8,12].map((quantity,i)=>({id:String(i),quantity,profit:null,share:i?70:30,
+        product:data.product,supplier:data.supplier,packaging:{...data.packaging,retailBagKg:i?5:10,volumeCbm:0.02}}));
+      const base=calculator.calculate(args,data);
+      const {result,lines}=mixedCost(calculator,args,data,items,basis);
+      expect(result.costs.freightUsd).toBeCloseTo(base.costs.freightUsd);
+      expect(result.costs.originChargesPkr).toBeCloseTo(base.costs.originChargesPkr);
+      expect(result.costs.paymentBankChargesUsd).toBeCloseTo(65);
+      expect(result.loading.totalBags).toBe(3200);
+      expect(allocationError(lines,[{quantity:10,amounts:[9,1]}])).toMatch(/exceeds/);
+      const part=mixedShipment({lines,calculation:result} as QuotationRecord,[0,4],1);
+      expect(part.lines.length).toBe(1);
+      expect(part.calculation.invoiceTotalUsd).toBeCloseTo(4*lines[1].calculation.quotedPriceUsdPerMt);
+    });
+  }
   it('finances each deferred portion for its own tenor', () => {
     const result = calculator.calculate(input({ paymentMethod: 'split', advancePercent: 20, balancePercent: 80,
       paymentFinancingAnnualPercent: 12, paymentParts: [

@@ -11,7 +11,6 @@
   }
 </div>
 
-@if (recovery()) { <p class="muted">{{ recovery() }}</p> }
 @if (message()) { <div class="notice danger message" role="alert">{{ message() }}</div> }
 @if (revisionSourceId) { <div class="notice warning message"><strong>Revision mode:</strong> Revision {{ revisionSourceNo }} is Final and locked. You are creating Revision {{ form.controls.revisionNo.value }} with the same quotation number. The earlier revision will remain unchanged.</div> }
 
@@ -86,7 +85,37 @@
     }
 
     @if (step() === 1) {
-      <div class="card-header"><div><h2>Product, supplier and packing</h2><span class="muted">Product specifications and packaging flow into Annex A.</span></div></div>
+      <div class="card-header"><div><h2>Product, supplier and packing</h2><span class="muted">Product specifications and packaging flow into Annex A.</span></div><button type="button" class="button primary" (click)="addLine()">+ Add product or packing</button></div>
+      @if(items.length){
+        <div class="card-body grid">
+          <label class="field">Allocate shared costs by
+            <select formControlName="allocation"><option value="weight">Weight (MT)</option><option value="volume">Volume (CBM)</option><option value="value">Sales value at weight-based prices</option><option value="manual">Manual percentages</option></select>
+          </label>
+          <small>Enter the total MT for each line across all containers. Repeat a product to quote another bag size. Leave profit blank to use the selected scenario.</small>
+          @for(row of items;track row.id;let i=$index){
+            <section class="notice form-grid quote-line">
+              <div class="field full"><div class="card-header"><b>Line {{i+1}}</b><button type="button" class="button compact danger" (click)="removeLine(i)">Remove line</button></div></div>
+              <label class="field full">Rice product<select [ngModelOptions]="{standalone:true}" [ngModel]="row.productId" (ngModelChange)="updateLine(i,{productId:$event})">
+                @for(x of store.products();track x.id){<option [value]="x.id">{{x.code}} · {{x.variety}} {{x.process}}</option>}
+              </select></label>
+              <label class="field full">Supplier / mill<select [ngModelOptions]="{standalone:true}" [ngModel]="row.supplierPriceId" (ngModelChange)="updateLine(i,{supplierPriceId:$event})">
+                @for(x of suppliersFor(row.productId);track x.id){<option [value]="x.id">{{x.supplierName}} · PKR {{x.ricePricePkrPerMt}}/MT + {{x.processingPkrPerMt}} processing</option>}
+              </select></label>
+              <label class="field full">Packaging<select [ngModelOptions]="{standalone:true}" [ngModel]="row.packagingId" (ngModelChange)="updateLine(i,{packagingId:$event})">
+                @for(x of store.packaging();track x.id){<option [value]="x.id">{{x.retailBagKg}} kg · {{x.description}} · {{x.code}}</option>}
+              </select></label>
+              <label class="field">Quantity (MT)<input type="number" step="any" min="0" [ngModelOptions]="{standalone:true}" [ngModel]="row.quantity" (ngModelChange)="updateLine(i,{quantity:$event})"></label>
+              <label class="field">Profit override %<input type="number" step="any" min="0" placeholder="Use scenario" [ngModelOptions]="{standalone:true}" [ngModel]="row.profit" (ngModelChange)="updateLine(i,{profit:$event})"></label>
+              @if(form.controls.allocation.value==='manual'){<label class="field">Cost share %<input type="number" step="any" [ngModelOptions]="{standalone:true}" [ngModel]="row.share" (ngModelChange)="updateLine(i,{share:$event})"></label>}
+            </section>
+          }
+          @if(lineError()){<div class="notice danger">{{lineError()}}</div>}
+          @if(lines().length){
+  <div class="table-wrap"><table><thead><tr><th>Product / bag</th><th>MT</th><th>Bags</th><th>Cost share</th><th>USD / MT</th><th>USD total</th></tr></thead>
+  <tbody>@for(l of lines();track l.id){<tr><td>{{l.product.variety}} {{l.product.process}} · {{l.packaging.retailBagKg}} kg</td><td>{{l.quantity}}</td><td>{{l.calculation.loading.totalBags}}</td><td>{{l.share|number:'1.0-2'}}%</td><td>{{l.calculation.quotedPriceUsdPerMt|number:'1.2-2'}}</td><td>{{l.calculation.invoiceTotalUsd|number:'1.2-2'}}</td></tr>}</tbody></table></div>
+}
+        </div>
+      } @else {
       <div class="card-body form-grid">
         <div class="field full"><label>Rice product *</label><select [attr.aria-invalid]="invalidField() === 'productId' || null" formControlName="productId"><option value="">Select product</option>@for (product of store.products(); track product.id) {<option [value]="product.id">{{ product.code }} — {{ product.variety }} {{ product.process }}</option>}</select>@if (invalidField() === 'productId') { <small class="field-error">{{ message() }}</small> }</div>
         <div class="field full"><label>Supplier / mill price *</label><select [attr.aria-invalid]="invalidField() === 'supplierPriceId' || null" formControlName="supplierPriceId"><option value="">Select supplier price</option>@for (supplier of filteredSupplierPrices(); track supplier.id) {<option [value]="supplier.id">{{ supplier.supplierName }} — PKR {{ supplier.ricePricePkrPerMt | number:'1.0-0' }}/MT</option>}</select>@if (invalidField() === 'supplierPriceId') { <small class="field-error">{{ message() }}</small> }</div>
@@ -111,6 +140,7 @@
         <div class="notice" [class.warning]="supplier.ricePricePkrPerMt <= 0">Rice price: <strong>PKR {{ supplier.ricePricePkrPerMt | number:'1.0-0' }}/MT</strong>. Processing: PKR {{ supplier.processingPkrPerMt | number:'1.0-0' }}/MT.</div>
       }
       <details class="notice"><summary><strong>Packaging terminology</strong></summary><p><b>PP Bag</b> polypropylene · <b>BOPP Bag</b> printed laminated polypropylene · <b>Non-woven Bag</b> fabric-style packaging · <b>Jute Bag</b> natural-fibre packaging · <b>Master Bag</b> outer bag containing retail packs · <b>Private Label</b> buyer-branded packaging · <b>OEM Packing</b> buyer-specific branding/specification.</p><p><b>Net Weight</b> rice only · <b>Gross Weight</b> rice plus packaging · <b>Tare Weight</b> packaging weight.</p></details>
+      }
     }
 
     @if (step() === 2) {
@@ -120,7 +150,7 @@
         <div class="field full"><label>Named place / port</label><input [attr.aria-invalid]="invalidField() === 'incotermNamedPlace' || null" formControlName="incotermNamedPlace">@if (invalidField() === 'incotermNamedPlace') { <small class="field-error">{{ message() }}</small> }<small>FOB uses POL; CFR/CNF/CIF use POD; DAP/DDP require the exact delivery destination.</small></div>
         <div class="field"><label>Shipment mode *</label><select [attr.aria-invalid]="invalidField() === 'containerType' || null" formControlName="containerType"><option value="20' Dry FCL">20' FCL — Full Container Load</option><option value="40' Dry FCL">40' FCL — Full Container Load</option><option value="LCL">LCL — Less than Container Load</option></select>@if (invalidField() === 'containerType') { <small class="field-error">{{ message() }}</small> }</div>
         <div class="field"><label>Number of containers *</label><input type="number" min="1" [attr.aria-invalid]="invalidField() === 'containers' || null" formControlName="containers">@if (invalidField() === 'containers') { <small class="field-error">{{ message() }}</small> }</div>
-        <div class="field"><label>Net MT per container *</label><input type="number" min="0.1" step="0.1" [attr.aria-invalid]="invalidField() === 'netMtPerContainer' || null" formControlName="netMtPerContainer">@if (invalidField() === 'netMtPerContainer') { <small class="field-error">{{ message() }}</small> }</div>
+        <div class="field"><label>Net MT per container *</label><input [readonly]="!!items.length" type="number" min="0.1" step="0.1" [attr.aria-invalid]="invalidField() === 'netMtPerContainer' || null" formControlName="netMtPerContainer">@if (invalidField() === 'netMtPerContainer') { <small class="field-error">{{ message() }}</small> }</div>
         <div class="field"><label>Total net MT</label><input class="readonly" readonly [value]="calculation()?.loading?.totalNetMt ?? 0"></div>
       </div>
       @if (selectedLogistics(); as lane) {
@@ -159,7 +189,7 @@
       </div>
     }
 
-    @if (step() === 1 || step() === 3) {
+    @if (!items.length && (step() === 1 || step() === 3)) {
       <section class="sourcing no-print" aria-label="Internal sourcing">
         <div class="sourcing-heading">
           <div><h3>Reverse costing</h3><small>Internal only · {{ form.controls.tradeTerm.value }} · {{ form.controls.scenario.value }}
@@ -303,9 +333,13 @@
         <div class="card-body review">
           <div class="review-price">
             <small>{{ previewQuoteNumber() }} · Revision {{ form.controls.revisionNo.value }} · {{ form.controls.documentStatus.value }}</small>
-            <strong>{{ quotedPrice() | currency:form.controls.quoteCurrency.value:'symbol':'1.0-2' }} <span>/ MT</span></strong>
+            <strong>{{items.length?'Average ':''}}{{ quotedPrice() | currency:form.controls.quoteCurrency.value:'symbol':'1.0-2' }} <span>/ MT</span></strong>
             <p>{{ form.controls.tradeTerm.value }} {{ form.controls.incotermNamedPlace.value }} · Contract value: {{ invoiceTotal() | currency:form.controls.quoteCurrency.value:'symbol':'1.0-2' }}</p>
           </div>
+@if(lines().length){
+  <div class="table-wrap"><table><thead><tr><th>Product / bag</th><th>MT</th><th>Bags</th><th>Cost share</th><th>USD / MT</th><th>USD total</th></tr></thead>
+  <tbody>@for(l of lines();track l.id){<tr><td>{{l.product.variety}} {{l.product.process}} · {{l.packaging.retailBagKg}} kg</td><td>{{l.quantity}}</td><td>{{l.calculation.loading.totalBags}}</td><td>{{l.share|number:'1.0-2'}}%</td><td>{{l.calculation.quotedPriceUsdPerMt|number:'1.2-2'}}</td><td>{{l.calculation.invoiceTotalUsd|number:'1.2-2'}}</td></tr>}</tbody></table></div>
+}
           <div class="grid three summary-cards">
             <div><small>Break-even</small><strong>{{ result.breakEvenUsdPerMt | currency:'USD' }}/MT</strong></div>
             <div><small>Net profit</small><strong>{{ result.netProfitUsd | currency:'USD' }}</strong></div>
@@ -345,7 +379,7 @@
     <div class="card-header"><h2>Live calculation</h2></div>
     @if (calculation(); as result) {
       <div class="card-body">
-        <div class="live-price"><small>{{ form.controls.tradeTerm.value }} {{ form.controls.scenario.value }}</small><strong>{{ quotedPrice() | currency:form.controls.quoteCurrency.value:'symbol':'1.0-2' }}</strong><span>per metric ton</span></div>
+        <div class="live-price"><small>{{items.length?"Average · ":""}}{{ form.controls.tradeTerm.value }} {{ form.controls.scenario.value }}</small><strong>{{ quotedPrice() | currency:form.controls.quoteCurrency.value:'symbol':'1.0-2' }}</strong><span>per metric ton</span></div>
         <section class="cost-basis"><strong>Selected price includes</strong><ul>@for (item of selectedCostInclusions(); track item) { <li>{{ item }}</li> }</ul></section>
         <dl>
           <div><dt>Total net weight</dt><dd>{{ result.loading.totalNetMt | number:'1.2-2' }} MT</dd></div>
