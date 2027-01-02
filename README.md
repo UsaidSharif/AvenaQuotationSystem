@@ -2,6 +2,61 @@
 
 A browser-based quotation, costing and proforma-invoice system for **AVENA AGRO FOODS PRIVATE LIMITED**.
 
+## Export documents in v3.8
+
+Use **Document controls** in the quotation builder. Enter the agreed governing law, dispute procedure and claims process under **Contract conditions**. Sample clauses are optional drafting aids. Review the terms with the buyer and legal adviser. The contract prints its own specification annex.
+
+Use **Invoice and shipment references** for PI validity, buyer details, lot information, actual transport details and optional monetary breakdowns. Freight and insurance are already in the total. Enter only the advance applied to this invoice. The payment schedule is contractual and does not record receipts. Enter LC details when applicable and check the original credit with the bank.
+
+Keep pre-shipment paperwork in Draft. To issue shipping documents, record the actual shipment and transport details. On an order use **Orders & shipments** to enter details separately for each load. Record external documents received in the shipment checklist. This does not issue or authenticate certificates. Confirm the destination and buyer requirements before promising documents.
+
+For multiple containers enter one allocation per line, in the same order as the container and seal fields. For example, `ABCD1234567, S01, 1000, 25000, 25150` gives the container, seal, number of outer packages, net kg and measured cargo gross kg. Container VGM is separate. Without an allocation, gross cargo weight is estimated from packaging.
+
+The sample IR64 product uses 10063090 for non-Basmati milled rice. Verify processing, product and applicable tariff before use. See [Pakistan Customs Tariff FY 2026–27, p. 25](https://download1.fbr.gov.pk/Docs/20268251181330180Tariff-2026-27.pdf#page=25). Existing saved products are unchanged. Correct flagged codes in Master Data before reviewing affected documents.
+
+Warnings identify differences between issued documents. Correct each affected copy separately and verify its references. Previously issued records are not automatically rewritten. Current templates apply on reprint. Keep the PDF you actually sent for your records.
+
+## Editing final documents in v3.7
+
+1. In **Company & Defaults**, choose **Set final edit password** before sharing the file. Enter and confirm at least 12 characters. Keep the password safe. There is no in-app reset. For later sessions, select **Allow final document edits** and enter the password. **Change password** requires the current password. Reloading or opening another file locks edits again.
+
+   A salted password verifier is stored in the same linked file. This controls access inside the app. Anyone who can rewrite the JSON directly can bypass the lock. Restrict file access and turn off edits before leaving the device.
+2. Open **Quotations → Preview** and select the quotation, proforma invoice, sales contract, commercial invoice or packing list. For a partial shipment, open its invoice or packing list from **Orders & shipments**.
+3. Choose **Edit final**, make the correction, then select **Review → Save correction**. Verify the total before confirming. The document stays Final. **Document version** lets you view the earlier copy in the same linked file.
+4. Use **Turn off final edits** when done. Use **Create Revision** for a new quotation revision.
+
+Each issued document is independent. Correct any other affected final documents separately. Draft documents may follow the updated quotation. Review order amounts and payment approvals after changes. Issued sales order confirmations retain their original details. Shipment numbers and quantities must still match the shipment. Reopen closed costing before changing order value or weight.
+
+The quotation builder keeps split payments visible, calculates the remaining percentage and groups optional fields under expandable headings. Search quotations by PO, order or invoice number.
+
+## Buyer purchase orders in v3.6
+
+Open an accepted final quotation, select **Convert to sales order**, then **Buyer PO & confirmation**. You can also open the review from **Orders & shipments**. Use **PO review** and **Awaiting release** to find pending orders.
+
+Enter the buyer PO number and date. Optionally attach one original PDF, JPEG or PNG up to 5 MB. The attachment is embedded in your linked JSON file. Check the commercial terms against the buyer PO and record any discrepancies and their written resolution. Use a revised quotation if commercial terms have changed. Save incomplete work with **Save buyer PO**.
+
+**Issue confirmation** locks the PO and verification. Print or save the buyer-facing confirmation as a PDF. The sales contract link opens the existing contract workflow. Draft contracts use the current buyer PO reference. Previously finalized documents keep their original details.
+
+Record the required advance receipt and LC checks for the agreed payment terms. Verify payment requirements manually and enter the approver’s name. **Release production** locks the review and permits production, ready status and dispatch. The name records an approval and does not authenticate the person. Custom payment wording requires manual interpretation. Existing orders retain previous behavior until a PO review is saved. The order history records milestones.
+
+## Actual costing and profitability in v3.5
+
+Open **Orders & shipments** and select **Actual costing** on an order. Save incomplete work with **Save costs**. Enter the full sales amount, even if it matches the quotation. Enter zero for no revenue. **Close costing** asks you to confirm sales, expenses and the resulting profit. Older closed orders with blank sales are shown as projected until reopened and completed.
+
+Review missing budget categories and repeated Manager references before closing. A single transaction can be split across expenses or orders, so these warnings allow you to proceed. Every expense counts. The app does not post to Manager.
+
+Open projections retain the remaining estimate for each product, shipment and category. Closed results use recorded expenses only. Cost variance is cost used minus estimated cost. Positive FX means higher profit compared with converting the same PKR transactions at the quotation rate. Sales and expense FX are already included in profit.
+
+Group by supplier or destination to see the quoted mill or discharge port and country. Buyer country is separate. Profit per container uses recorded FCL container IDs and allocates mixed loads by net weight. It remains blank for LCL and incomplete allocations. Download CSV exports the filtered breakdown.
+
+## Reliability and record checks in v3.4
+
+Open one JSON file at startup. The header shows unsaved edits, a write in progress, a verified save time or a file warning. Save each Master Data row separately. An asterisk on Save identifies a pending row. Leaving Master Data or Company & Defaults prompts before discarding edits.
+
+The app checks for external changes every three seconds while visible and when you return to the tab. It retries temporary file locks up to twice, checking for external edits before each attempt. Use one editor at a time. If the file changed elsewhere, preserve unfinished edits, reload and open the current file.
+
+New checks cover missing master data, supplier links, duplicate quotation and document references, and partial shipment numbers. Related drafts may share a reference. Two revisions cannot issue the same final document number. Existing issues found by these new checks are flagged for review so you can correct them.
+
 ## Actual costing and profitability in v3.3
 
 Select **Profitability** in the sidebar or **Actual costing** inside a sales order. Add the amount, currency, date and optional Manager transaction reference for each expense. For PKR, use the transaction's PKR per USD rate. USD expenses need no conversion. The system does not post transactions to Manager. Keep the file private because it includes costs and references.
@@ -206,7 +261,7 @@ netlify.toml                           Netlify build + SPA redirect
 
 ## v2.3 safety workflow
 
-- **Final = locked:** saving a quotation as Final freezes that revision. Use **Create Revision / New revision** for later changes.
+- **Final = locked:** saving a quotation as Final freezes that revision. Use **Create Revision / New revision** for a new offer or enable final edits for a correction.
 - **Pre-PDF validation:** the quotation preview blocks Print / Save PDF when critical commercial/document checks fail.
 
 See [Using one data file](LOCAL-FILE-STORAGE.md) for the current storage workflow.

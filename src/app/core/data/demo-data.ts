@@ -57,7 +57,7 @@ function productDefaults(overrides: Partial<Product> & Pick<Product, 'id'|'code'
 
 export const demoProducts: Product[] = [
   productDefaults({
-    id: 'product-ir64-pb-05', code: 'IR64-PB-05', variety: 'IR64', process: 'Parboiled',
+    id: 'product-ir64-pb-05', code: 'IR64-PB-05', variety: 'IR64', process: 'Parboiled', hsCode:'10063090',
     brokenPercent: 5, aglMm: 6.0, moistureMaxPercent: 14,
     notes: 'Sample specification; confirm with buyer before issuing.',
   }),

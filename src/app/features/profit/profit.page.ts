@@ -4,10 +4,10 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { AppStoreService } from '../../core/services/app-store.service';
 import { localDay } from '../../core/services/order-tracking';
-import { blankSheet, categories, costError, CostSheet, Expense, products, report, Row, sum, summary, usd } from '../../core/services/profitability';
+import { blankSheet, categories, costError, CostSheet, Expense, products, referenceWarnings, report, Row, sum, summary, usd } from '../../core/services/profitability';
 import { createId } from '../../shared/utils/ids';
 
-const groups = ['order','shipment','product','packaging','buyer','country'] as const;
+const groups = ['order','shipment','product','packaging','buyer','supplier','destination','country'] as const;
 @Component({
   selector:'app-profit',
   imports:[FormsModule,RouterLink,CurrencyPipe,DecimalPipe],
@@ -34,7 +34,11 @@ export class ProfitPage {
   readonly issue=computed(()=>{
     this.version();
     const q=this.quote();
-    return q?.order?costError(q,this.sheet):'';
+    return q?.order?costError(q,this.sheet,true):'';
+  });
+  readonly duplicates=computed(()=>{
+    this.version();
+    return this.id&&this.sheet?referenceWarnings(this.store.quotations(),this.id,this.sheet.entries):[];
   });
   readonly detail=computed(()=>{
     this.version();
@@ -46,7 +50,7 @@ export class ProfitPage {
     if(this.id) return this.detail()?.rows??[];
     const query=this.query().trim().toLowerCase();
     return this.portfolio().filter(r=>(this.filter()==='all'||r.closed===(this.filter()==='closed')) &&
-      [r.order,r.buyer,r.country,r.product,r.packaging,r.shipment].join(' ').toLowerCase().includes(query));
+      [r.order,r.buyer,r.supplier,r.destination,r.country,r.product,r.packaging,r.shipment].join(' ').toLowerCase().includes(query));
   });
   readonly total=computed(()=>summary(sum(this.rows())));
   readonly open=computed(()=>this.rows().some(r=>!r.closed));
@@ -91,11 +95,24 @@ export class ProfitPage {
   converted(e:Expense){return Number.isFinite(usd(e))?usd(e):null;}
   async save(action:'save'|'close'|'reopen'){
     if(!this.id || this.busy() || this.issue())return;
-    if(action==='close'&&!confirm('Close costing? Only recorded expenses will count. Missing costs will count as zero. Confirm all sales and expenses first.'))return;
+    if(action==='close'){
+      if(this.sheet.sales===null || !this.sheet.entries.length) return;
+      const missing=this.detail()?.missing??[];
+      const t=this.total();
+      const review=[
+        'Close costing for '+this.quote()!.order!.number+'?',
+        'Confirm actual sales of '+this.sheet.salesCurrency+' '+this.sheet.sales.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6})+'.',
+        'Recorded expenses USD '+t.spent.toFixed(2)+' · Final profit USD '+(t.sales-t.spent).toFixed(2),
+        missing.length?'No expense recorded for '+missing.join(', ')+'. These will count as zero.':'',
+        this.duplicates().length?'Review repeated Manager references\n'+this.duplicates().join('\n'):'',
+        'Confirm that the sales amount and all expenses are complete.'
+      ];
+      if(!confirm(review.filter(Boolean).join('\n\n')))return;
+    }
     if(action==='reopen'&&!confirm('Reopen costing? This order will return to projected reports.'))return;
     this.busy.set(true);
     try{
-      await this.store.saveCosts(this.id,{...this.sheet,closed:action==='close'});
+      await this.store.saveCosts(this.id,{...this.sheet,closed:action==='close'},action==='close');
       this.reset();
       this.notice.set(action==='close'?'Costing closed':action==='reopen'?'Costing reopened':'Costs saved');
     }catch(e){this.error.set(e instanceof Error?e.message:'Could not save costs.');}
@@ -103,9 +120,9 @@ export class ProfitPage {
   }
   exportReport(){
     const rows=[['Group','Status','MT','Estimated sales USD','Estimated costs USD','Estimated profit USD','Sales USD',
-      'Recorded costs USD','Cost used USD','Profit USD','Profit variance USD','Margin %','Profit per MT USD','FX impact USD'],
+      'Recorded costs USD','Cost used USD','Profit USD','Profit variance USD','Margin %','Profit per MT USD','FX impact USD','Sales FX USD','Expense FX USD','Cost variance USD','Profit per container USD'],
       ...this.grouped().map(r=>[r.name,r.closed?'Closed':'Projected',r.mt,r.quoted,r.estimate,r.planned,r.sales,
-        r.spent,r.cost,r.profit,r.variance,r.margin,r.perMt,r.fx])];
+        r.spent,r.cost,r.profit,r.variance,r.margin,r.perMt,r.fx,r.salesFx,r.costFx,r.costVariance,r.perContainer])];
     const csv=rows.map(row=>row.map(v=>{
       if(typeof v==='number')return String(Number(v.toFixed(6)));
       const text=String(v??'').replaceAll('"','""');

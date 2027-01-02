@@ -25,7 +25,7 @@ export function createDefaultQuotationDocument(
   ].filter(Boolean);
   const commencement = 'After ' + requirements.join(', ');
   const latest = 'Within ' + shipmentDays + ' days after all commencement conditions are met';
-  const basis = [tradeTerm, options?.place].filter(Boolean).join(' ') + ' · ' + (options?.currency || 'USD') + ' per MT';
+  const basis = [tradeTerm==='CNF'?'CFR':tradeTerm, options?.place].filter(Boolean).join(' ') + ' · ' + (options?.currency || 'USD') + ' per MT';
   const taxes = tradeTerm === 'LOCAL'
     ? 'As mutually agreed for local sale'
     : tradeTerm === 'DDP'
@@ -71,10 +71,10 @@ export function createDefaultQuotationDocument(
     specialLegalization: 'N/A',
     buyerDocumentaryWording: 'N/A',
     finalShipmentInstructions: 'Required before production and booking',
-    standardDocumentsIncluded: tradeTerm === 'LOCAL' ? 'Commercial Invoice | Packing List' : (tradeTerm === 'CIF' ? 'Insurance Certificate | ' : '') + 'Commercial Invoice | Packing List | Certificate of Origin | Phytosanitary Certificate | Fumigation Certificate | Full Set of Clean On-Board Bills of Lading',
-    additionalDocuments: (tradeTerm === 'CIF' || tradeTerm === 'LOCAL' ? '' : 'Insurance Certificate | ') + 'Weight & Quality Certificate | Inspection Certificate | Health Certificate | Laboratory Analysis Report | Halal Certificate | Chamber-Attested or Legalized Documents',
+    standardDocumentsIncluded: tradeTerm === 'LOCAL' ? 'Commercial Invoice | Packing List' : (tradeTerm === 'CIF' ? 'Insurance Certificate | ' : '') + 'Commercial Invoice | Packing List',
+    additionalDocuments: (tradeTerm === 'CIF' || tradeTerm === 'LOCAL' ? '' : 'Insurance Certificate | ') + 'Certificate of Origin | Phytosanitary Certificate | Fumigation Certificate | Bill of Lading | Weight & Quality Certificate | Inspection Certificate | Health Certificate | Laboratory Analysis Report | Halal Certificate | Chamber-Attested or Legalized Documents',
     commercialConditions: [
-      `Price basis: ${basis}. ${tradeTerm === 'LOCAL' ? 'Local delivery as agreed.' : tradeTerm === 'CNF' ? 'CNF is costed on a CFR basis.' : 'Incoterms 2020.'}`,
+      `Price basis: ${basis}. ${tradeTerm === 'LOCAL' ? 'Local delivery as agreed.' : tradeTerm === 'CNF' ? 'CFR under Incoterms 2020.' : 'Incoterms 2020.'}`,
       'Offer scope: The unit price is based only on the quality, quantity, packing, marking, destination and shipment terms stated in the quotation and Annex A.',
       'Total value: The final invoice value will be based on actual shipped quantity within the agreed tolerance multiplied by the agreed unit price.',
       `Freight validity: ${freightIncluded ? 'As stated in Annex A and subject to carrier validity.' : 'N/A'}`,

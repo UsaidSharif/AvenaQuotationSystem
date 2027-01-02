@@ -1,3 +1,4 @@
+import {issueChecks,pairWarnings} from './export-documents';
 import { describe, expect, it } from 'vitest';
 import { QuotationInput, QuotationRecord } from '../models/domain.models';
 import { createDefaultQuotationDocument } from '../data/quotation-document.defaults';
@@ -62,6 +63,26 @@ function validRecord(): QuotationRecord {
 
 describe('QuotationValidationService document modes', () => {
   const validator = new QuotationValidationService();
+
+  it('keeps pre-shipment copies available but prevents incomplete issue',()=>{
+    const q=validRecord();
+    expect(issueChecks(q,'commercial-invoice').join()).toContain('actual shipment date');
+    expect(issueChecks(q,'packing-list').join()).toContain('shipping marks');
+    expect(issueChecks(q,'sales-contract').join()).toContain('governing law');
+    Object.assign(q.document,{actualCarrier:'Test',shipmentDate:'2026-08-15',transportMode:'Sea',shippingMarks:'No marks'});
+    expect(issueChecks(q,'commercial-invoice')).toEqual([]);
+    q.input.paymentMethod='lc-at-sight';
+    expect(issueChecks(q,'commercial-invoice').join()).toContain('LC number');
+    Object.assign(q.document,{creditNumber:'LC1',issuingBank:'Test',creditDate:'2026-08-10',invoiceAdvance:'99999999'});
+    expect(issueChecks(q,'commercial-invoice').join()).toContain('advance');
+  });
+
+  it('detects references to earlier invoices without editing the packing list',()=>{
+    const invoice=validRecord(),packing=structuredClone(invoice);
+    invoice.document.commercialInvoiceNumber='NEW-1';
+    expect(pairWarnings(invoice,packing)[0]).toContain('different commercial invoice');
+    expect(packing.document.commercialInvoiceNumber).not.toBe('NEW-1');
+  });
 
   it.each(['sales-contract', 'commercial-invoice', 'packing-list'] as const)(
     'accepts a complete final %s',

@@ -1,6 +1,42 @@
 <section class="page-heading"><div><h1>Company & Defaults</h1><p>These details are reused in the standard Avena quotation and proforma invoice.</p></div></section>
 @if (savedMessage()) { <div class="notice success saved">{{ savedMessage() }}</div> }
 @if (error()) { <div class="notice danger saved">{{ error() }}</div> }
+<section class="card card-body edit-access">
+  <div><h2>Final document access · {{store.finalEditing()?'Unlocked':'Locked'}}</h2>
+    <p>Correct final quotations, invoices, sales contracts and packing lists. Earlier copies stay in the linked file.</p>
+    <small>{{store.hasFinalPassword()?'Turn off edits before leaving this device. Reloading locks edits automatically.':'Set your password before sharing this file. Anyone with direct access to change the file can bypass this in-app lock.'}}</small>
+  </div>
+  @if(accessMode();as mode){
+    <form [formGroup]="credentials" (ngSubmit)="authorize()">
+      <fieldset class="form-grid" [disabled]="checking()">
+        @if(mode!=='setup'){
+          <label class="field full">Current password<input type="password" formControlName="current" autocomplete="current-password" required></label>
+        }
+        @if(mode!=='unlock'){
+          <label class="field">New password<input type="password" formControlName="password" autocomplete="new-password" required></label>
+          <label class="field">Confirm password<input type="password" formControlName="repeat" autocomplete="new-password" required></label>
+          <small class="full">Use at least 12 characters. Keep your password safe. There is no password reset.</small>
+        }
+        @if(accessError()){<span class="notice danger full" role="alert">{{accessError()}}</span>}
+        <footer class="full">
+          <button class="button primary" type="submit">{{checking()?'Checking…':mode==='unlock'?'Unlock final edits':mode==='setup'?'Set password and unlock':'Update password and unlock'}}</button>
+          <button class="button" type="button" (click)="showAccess(null)">Cancel</button>
+        </footer>
+      </fieldset>
+    </form>
+  } @else if(!store.hasFinalPassword()){
+    <button type="button" class="button primary" (click)="showAccess('setup')">Set final edit password</button>
+  } @else {
+    <footer>
+      @if(store.finalEditing()){
+        <button type="button" class="button primary" (click)="store.lockFinalEditing()">Turn off final edits</button>
+      } @else {
+        <button type="button" class="button" (click)="showAccess('unlock')">Allow final document edits</button>
+      }
+      <button type="button" class="button" (click)="showAccess('change')">Change password</button>
+    </footer>
+  }
+</section>
 <div class="grid two settings-grid">
   <form class="card" [formGroup]="companyForm" (ngSubmit)="saveCompany()">
     <div class="card-header"><div><h2>Company profile</h2><span class="muted">Printed on client documents</span></div></div>

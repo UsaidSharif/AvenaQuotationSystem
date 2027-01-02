@@ -14,7 +14,7 @@
 <div class="grid">
 @if(!id){
   <div class="card card-body form-grid">
-    <label class="field">Search orders and products<input type="search" placeholder="Order, buyer, country, product or packaging" [ngModel]="query()" (ngModelChange)="query.set($event)"></label>
+    <label class="field">Search orders and products<input type="search" placeholder="Order, buyer, supplier, destination or product" [ngModel]="query()" (ngModelChange)="query.set($event)"></label>
     <label class="field">Costing status<select [ngModel]="filter()" (ngModelChange)="filter.set($event)">
       <option value="all">All orders</option><option value="open">Open estimates</option><option value="closed">Closed actuals</option>
     </select></label>
@@ -28,18 +28,28 @@
     <div class="numbers">
       <div><small>Sales</small><strong>{{t.sales|currency:'USD'}}</strong><small>Quoted {{t.quoted|currency:'USD'}}</small></div>
       <div><small>Recorded expenses</small><strong>{{t.spent|currency:'USD'}}</strong><small>Budget {{t.estimate|currency:'USD'}}</small></div>
-      <div><small>{{open()?'Projected cost':'Actual cost'}}</small><strong>{{t.cost|currency:'USD'}}</strong><small>FX impact on profit {{t.fx|currency:'USD'}}</small></div>
+      <div><small>{{open()?'Projected cost':'Actual cost'}}</small><strong>{{t.cost|currency:'USD'}}</strong><small>Budget variance {{t.costVariance|currency:'USD'}}</small></div>
       <div class="result" [class.loss]="t.profit<0"><small>{{open()?'Projected profit':'Actual profit'}}</small><strong>{{t.profit|currency:'USD'}}</strong>
       <span>{{t.margin===null?'No sales':(t.margin|number:'1.2-2')+'% margin'}} · {{t.perMt|currency:'USD'}}/MT</span></div>
     </div>
     <p>Estimated profit <b>{{t.planned|currency:'USD'}}</b> · Profit variance <b [class.bad]="t.variance < -0.005">{{t.variance|currency:'USD'}}</b> · {{t.mt | number:'1.0-6'}} MT</p>
+    <div class="reconciliation">
+      <div><small>Sales FX</small><b>{{t.salesFx|currency:'USD'}}</b></div>
+      <div><small>Expense FX</small><b>{{t.costFx|currency:'USD'}}</b></div>
+      <div><small>Net FX {{t.fx < -0.005?'loss':t.fx > 0.005?'gain':'impact'}}</small><b [class.bad]="t.fx < -0.005">{{t.fx|currency:'USD'}}</b></div>
+      <div><small>Profit / container</small><b>{{t.perContainer===null?'—':(t.perContainer|currency:'USD')}}</b></div>
+    </div>
+    <small>FX compares recorded PKR transactions with the quotation rate. The effect is already included in profit.</small>
     @if(t.spent>t.estimate+0.005){<div class="notice danger">Cost overrun of {{t.spent-t.estimate|currency:'USD'}} against the quotation.</div>}
-    @if(open()){<small>Open orders use the higher of recorded and estimated costs in each category. Closing costing uses recorded expenses only. Cancelled orders default to zero sales and recorded costs.</small>}
+    @if(open()){<small>Open orders use the higher of recorded and estimated costs for each category, product line and shipment. Closing costing uses recorded expenses only. Cancelled orders default to zero sales and recorded costs.</small>}
   </section>
 } @else if(!id){
   <div class="card empty-state"><h2>No matching orders</h2><p>Clear filters or convert an accepted Final quotation to a sales order.</p><a class="button" routerLink="/orders">View orders</a></div>
 }
 @if(quote();as q){
+  @if(sheet.closed && sheet.sales===null){
+    <div class="notice warning">This older order has no confirmed sales amount. Profit remains projected. Reopen costing and enter actual sales to confirm it.</div>
+  }
   <fieldset [disabled]="busy() || sheet.closed" class="grid" (input)="changed()" (change)="changed()">
     <section class="card">
       <div class="card-header"><h2>Sales value</h2><span class="badge">{{sheet.closed?'Closed':'Open'}}</span></div>
@@ -47,13 +57,19 @@
         <label class="field">Actual sales total<input type="number" min="0" step="any" placeholder="Use contract total" [(ngModel)]="sheet.sales"></label>
         <label class="field">Sales currency<select [(ngModel)]="sheet.salesCurrency"><option>USD</option><option>PKR</option></select></label>
         @if(sheet.salesCurrency==='PKR'){<label class="field">Sales PKR per USD<input type="number" step="any" min="0" [(ngModel)]="sheet.salesRate"></label>}
-        <small class="field full">Leave blank to use the contract total in USD. Enter the full order sales value to override it. This does not change invoices or record a payment in Manager.</small>
+        <small class="field full">Blank sales use the contract amount for projections only, or zero on cancelled orders. Enter the full actual sales amount to close costing. Enter 0 for no revenue.</small>
       </div>
     </section>
     <section class="card">
       <div class="card-header"><h2>Actual expenses ({{sheet.entries.length}})</h2>
         @if(!sheet.closed){<button class="button primary" (click)="add()">+ Add expense</button>}
       </div>
+      @if(duplicates().length){
+        <div class="notice warning" role="alert"><b>Repeated Manager references</b>
+          @for(warning of duplicates();track warning){<div>{{warning}}</div>}
+          <small>Check whether these are split transactions or duplicate expenses. Each entry counts towards cost.</small>
+        </div>
+      }
       @if(!sheet.entries.length){<p class="card-body">Enter expenses in USD or PKR. Use the exchange rate for each transaction.</p>}
       @for(e of sheet.entries;track e.id;let i=$index){
         <article class="card-body form-grid three expense">
@@ -77,6 +93,20 @@
     </section>
   </fieldset>
   @if(detail();as d){
+    @if(!sheet.closed){
+      <section class="card card-body review">
+        <h2>Review before closing</h2>
+        @if(sheet.sales===null){<p class="notice warning">Enter actual sales before closing costing.</p>}
+        @if(!sheet.entries.length){<p>Record at least one expense.</p>}
+        @if(d.missing.length){
+          <div class="notice warning"><b>Budgeted costs with no entries</b><p>{{d.missing.join(' · ')}}</p>
+            <small>Closing uses recorded expenses only. Any missing costs will count as zero.</small></div>
+        }
+        @if(sheet.sales!==null && sheet.entries.length){
+          <p>Profit if closed now <b>{{d.total.sales-d.total.spent|currency:'USD'}}</b> · Remaining estimates <b>{{d.total.cost-d.total.spent|currency:'USD'}}</b></p>
+        }
+      </section>
+    }
     <section class="card">
       <div class="card-header"><h2>Cost comparison</h2><small>USD · Positive cost variance means over budget</small></div>
       <div class="table-wrap"><table><thead><tr><th>Category</th><th>Estimate</th><th>Recorded</th><th>Recorded − estimate</th><th>Cost used</th></tr></thead>
@@ -96,14 +126,14 @@
       <button class="button compact" (click)="exportReport()">Download CSV</button>
     </div>
     <div class="table-wrap"><table class="profits">
-      <thead><tr><th>{{group()}}</th><th>MT</th><th>Sales</th><th>Cost</th><th>Est. profit</th><th>Profit</th><th>Margin</th><th>Profit/MT</th></tr></thead>
+      <thead><tr><th>{{group()}}</th><th>MT</th><th>Sales</th><th>Cost</th><th>Est. profit</th><th>Profit</th><th>Margin</th><th>Profit/MT</th><th>Profit/container</th><th>Cost variance</th><th>Net FX</th></tr></thead>
       <tbody>@for(r of grouped();track r.name){
         <tr><td>@if(!id && (group()==='order'||group()==='shipment')){<a [routerLink]="['/orders',r.id,'costing']">{{r.name}}</a><br><small>{{r.buyer}}</small>}@else{<b>{{r.name}}</b>}
           <br><small>{{r.closed?'Actual':'Projected'}}</small></td>
-          <td>{{r.mt|number:'1.0-6'}}</td><td>{{r.sales|currency:'USD'}}</td><td>{{r.cost|currency:'USD'}}</td><td>{{r.planned|currency:'USD'}}</td><td [class.bad]="r.profit<0"><b>{{r.profit|currency:'USD'}}</b></td><td>{{r.margin===null?'—':(r.margin|number:'1.2-2')+'%'}}</td><td>{{r.perMt|currency:'USD'}}</td></tr>
+          <td>{{r.mt|number:'1.0-6'}}</td><td>{{r.sales|currency:'USD'}}</td><td>{{r.cost|currency:'USD'}}</td><td>{{r.planned|currency:'USD'}}</td><td [class.bad]="r.profit<0"><b>{{r.profit|currency:'USD'}}</b></td><td>{{r.margin===null?'—':(r.margin|number:'1.2-2')+'%'}}</td><td>{{r.perMt|currency:'USD'}}</td><td>{{r.perContainer===null?'—':(r.perContainer|currency:'USD')}}</td><td [class.bad]="r.costVariance>0.005">{{r.costVariance|currency:'USD'}}</td><td>{{r.fx|currency:'USD'}}</td></tr>
       }</tbody>
     </table></div>
-    <div class="card-body"><small>Shared expenses are split by net weight within the selection. Sales adjustments follow quoted line values. Unallocated quantity stays in the order total. FX impact compares PKR entries with the original quotation rate. All results are in USD.</small></div>
+    <div class="card-body"><small>Shared expenses are split by net weight within the selection. Sales adjustments follow quoted line values. Unallocated quantity stays in the order total. Supplier and destination come from the quotation. Container averages use recorded FCL container numbers, allocated by weight for mixed loads. A dash indicates LCL or missing shipment or container details. Positive cost variance means over budget. All amounts are in USD.</small></div>
   </section>
 }
 @if(id){
@@ -115,7 +145,7 @@
     @else {
       <button class="button" [disabled]="busy()||!dirty" (click)="reset()">Discard changes</button>
       <button class="button primary" [disabled]="busy()||!!issue()||!dirty" (click)="save('save')">Save costs</button>
-      <button class="button" [disabled]="busy()||!!issue()||!sheet.entries.length" (click)="save('close')">Close costing</button>
+      <button class="button" [disabled]="busy()||!!issue()||sheet.sales===null||!sheet.entries.length" (click)="save('close')">Close costing</button>
     }
   </footer>
 }

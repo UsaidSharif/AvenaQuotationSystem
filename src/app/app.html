@@ -44,7 +44,7 @@
       <div class="sidebar-footer">
         <span class="connection" [class.offline]="!online()">● {{ online() ? 'Online' : 'Offline mode' }}</span>
         <small class="data-file-name">{{ store.dataFileName() }}</small>
-        <small>{{ store.diskStatus() }}</small>
+        <small>{{ status }}</small>
       </div>
     </aside>
 
@@ -53,7 +53,7 @@
         <button class="menu-button" type="button" (click)="toggleMenu()">☰</button>
         <div>
           <strong>{{ store.company().tradingName }}</strong>
-          <span>{{ store.dataFileName() }} · {{ store.diskWarning() ? "Save failed" : store.diskStatus() }}</span>
+          <span role="status">{{ store.dataFileName() }} · {{ status }}</span>
         </div>
         <div class="topbar-actions">
           <a class="button primary compact" routerLink="/quotes/new">New Quote</a>
@@ -68,10 +68,16 @@
       }
 
       @if (recoveryResult()) { <div class="notice page-message no-print" role="status">{{ recoveryResult() }}</div> }
+      @if (store.integrityWarning()) {
+        <div class="notice warning page-message no-print">{{ store.integrityWarning() }}</div>
+      }
+      @if (store.externalChange() && !store.diskWarning()) {
+        <div class="notice danger page-message no-print" role="alert">{{ store.externalChange() }}</div>
+      }
       @if (store.diskWarning()) {
         <div class="notice danger page-message no-print" role="alert">{{ store.diskStatus() }}</div>
       }
-      <main class="page-container">@if (!fileBusy()) { <router-outlet /> }</main>
+      <main class="page-container" [attr.inert]="store.fileBusy() ? '' : null">@if (!fileBusy()) { <router-outlet (activate)="editor = $event" (deactivate)="editor = undefined" /> }</main>
     </div>
 
     @if (menuOpen()) { <button class="menu-backdrop" type="button" aria-label="Close menu" (click)="closeMenu()"></button> }

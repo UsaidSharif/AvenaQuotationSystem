@@ -1,3 +1,4 @@
+import { poStatus, productionError } from '../../core/services/buyer-po';
 import { Component, HostListener, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -17,7 +18,13 @@ export class OrderPage {
   readonly store = inject(AppStoreService);
   readonly id = inject(ActivatedRoute).snapshot.paramMap.get('id') ?? '';
   get quote() { return this.store.findQuotation(this.id); }
+  readonly poStatus=poStatus;
   readonly stages = stages;
+  readonly documents=['Certificate of origin','Phytosanitary certificate','Fumigation certificate','Bill of lading','Inspection certificate','Health certificate','Insurance certificate','Export declaration'];
+  markDocument(s:Tracking['shipments'][number],name:string,done:boolean){
+    s.checklist=(s.checklist??[]).filter(x=>x!==name);
+    if(done)s.checklist.push(name);
+  }
   readonly status = shipmentStatus;
   readonly delay = delay;
   readonly fields = [
@@ -31,7 +38,7 @@ export class OrderPage {
   get partial() { return partialAllowed(this.quote?.document.partialShipment ?? ''); }
   get summary() { return orderSummary(this.draft,this.total,this.today); }
   readonly lineSummary=lineSummary;
-  get issue() { return allocationError(this.quote?.lines,this.draft.shipments) || trackingError(this.draft,this.total,this.partial,this.today); }
+  get issue() { return (this.quote && this.quote.order?.tracking?.stage!==this.draft.stage && productionError(this.quote,this.draft.stage)) || allocationError(this.quote?.lines,this.draft.shipments) || trackingError(this.draft,this.total,this.partial,this.today); }
   remainingLine(index:number){
     return mt((this.quote?.lines?.[index].quantity ?? 0)-this.draft.shipments.reduce((n,s)=>n+(s.amounts?.[index]||0),0));
   }

@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {QuotationRecord} from '../models/domain.models';
-import {costError,report,summary,CostSheet,Expense} from './profitability';
+import {costError,report,summary,referenceWarnings,CostSheet,Expense} from './profitability';
 
 function fixture(){
   const product={id:'rice',variety:'Rice',process:'Steam'};
@@ -13,8 +13,44 @@ function fixture(){
 }
 const bill:Expense={id:'x',category:'Rice purchase',currency:'PKR',amount:1000000,rate:200,
   date:'2026-01-01',reference:'M-1',note:'',line:'',shipment:''};
-const sheet:CostSheet={entries:[bill],closed:true,sales:null,salesCurrency:'USD',salesRate:250};
+const sheet:CostSheet={entries:[bill],closed:true,sales:6000,salesCurrency:'USD',salesRate:250};
 describe('Actual costing',()=>{
+  it('requires explicit revenue to close, keeps old incomplete sheets projected and permits zero',()=>{
+    const q=fixture();
+    expect(costError(q,{...sheet,sales:null})).toMatch(/sales/i);
+    expect(report(q,{...sheet,sales:null}).rows[0].closed).toBe(false);
+    expect(costError(q,{...sheet,sales:0})).toBe('');
+  });
+  it('separates FX on revenue and expenses without adding it twice',()=>{
+    const t=summary(report(fixture(),{...sheet,sales:1500000,salesCurrency:'PKR',salesRate:300}).total);
+    expect(t).toMatchObject({salesFx:-1000,costFx:-1000,fx:-2000,profit:0,costVariance:0});
+  });
+  it('keeps the other shipment budget when one shipment exceeds its own budget',()=>{
+    const r=report(fixture(),{...sheet,closed:false,entries:[{...bill,shipment:'s'}]});
+    expect(r.rows[1].cost).toBe(3000);
+    expect(r.missing).toContain('Agent commission');
+  });
+  it('counts distinct container IDs and avoids a misleading average with unallocated tonnes',()=>{
+    const q=fixture(),load=q.order!.tracking!.shipments[0];
+    load.containers='A, B; a';
+    expect(summary(report(q,sheet).total).perContainer).toBeNull();
+    load.quantity=10;
+    expect(summary(report(q,sheet).total).perContainer).toBe(500);
+    load.containers='ABCD 1234567, ABCD1234567; EFGH-2345678';
+    expect(summary(report(q,sheet).total).perContainer).toBe(500);
+    load.containers='ABCD1234567, TBA';
+    expect(summary(report(q,sheet).total).perContainer).toBeNull();
+    q.input.containerType='LCL';
+    expect(summary(report(q,sheet).total).perContainer).toBeNull();
+  });
+  it('finds repeated references across orders and ignores empty references',()=>{
+    const q=fixture();
+    q.order!.costing=sheet;
+    const result=referenceWarnings([q], 'other', [{...bill,reference:' m-1 '},{...bill,reference:''}]);
+    expect(result.join(' ')).toContain('SO-Q');
+    expect(referenceWarnings([q],q.id,[bill])).toEqual([]);
+    expect(referenceWarnings([],q.id,[bill,{...bill,id:'z'}])).toHaveLength(1);
+  });
   it('reconciles the quote, exchange effect and realized margin',()=>{
     const q=fixture(),r=report(q,sheet);
     expect(r.total).toMatchObject({estimate:5000,spent:5000,sales:6000,cost:5000,fx:-1000});
@@ -50,7 +86,7 @@ describe('Actual costing',()=>{
   it('excludes unearned sales from a cancelled order',()=>{
     const q=fixture();
     q.order!.tracking!.stage='Cancelled';
-    expect(summary(report(q,{...sheet,closed:false}).total)).toMatchObject({sales:0,profit:-5000});
+    expect(summary(report(q,{...sheet,closed:false,sales:null}).total)).toMatchObject({sales:0,profit:-5000});
   });
   it('allocates only to the selected line and shipment',()=>{
     const q=fixture();

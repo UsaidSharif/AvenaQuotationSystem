@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, HostListener, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, HostListener, inject, signal } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AppStoreService } from './core/services/app-store.service';
 import { PwaUpdateService } from './core/services/pwa-update.service';
@@ -13,6 +13,22 @@ import { PwaUpdateService } from './core/services/pwa-update.service';
 export class App {
   readonly store = inject(AppStoreService);
   readonly pwaUpdate = inject(PwaUpdateService);
+  editor?: {dirty?: boolean};
+  get status() {
+    if (this.store.fileBusy()) return this.store.diskStatus();
+    if (this.store.diskWarning()) return 'Save failed';
+    if (this.store.externalChange()) return 'Check file';
+    return this.editor?.dirty ? 'Unsaved changes' : this.store.diskStatus();
+  }
+  constructor() {
+    const timer = window.setInterval(() => this.checkFile(false), 3000);
+    inject(DestroyRef).onDestroy(() => clearInterval(timer));
+  }
+  @HostListener('window:focus')
+  @HostListener('document:visibilitychange')
+  checkFile(force=true) {
+    if (!document.hidden) void this.store.checkForChanges(force);
+  }
   readonly menuOpen = signal(false);
   readonly online = signal(navigator.onLine);
   readonly fileBusy = signal(false);

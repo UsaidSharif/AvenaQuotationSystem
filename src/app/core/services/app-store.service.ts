@@ -1,3 +1,7 @@
+import { blankPO, BuyerPO, poError, productionError } from './buyer-po';
+import { createPassword, PasswordRecord, verifyPassword } from './final-password';
+import { issueChecks } from './export-documents';
+import { correctedDocument } from './final-edits';
 import { Injectable, WritableSignal, computed, inject, signal } from '@angular/core';
 import {
   AppSettings, BackupBundle, Buyer, CommissionAgent, CompanyProfile, LogisticsRate,
@@ -106,6 +110,48 @@ export class AppStoreService {
   private readonly calculator = inject(QuotationCalculatorService);
 
   readonly ready = signal(false);
+  private readonly passwordRecord=signal<PasswordRecord|undefined>(undefined);
+  private readonly editAccess=signal(false);
+  readonly finalEditing=this.editAccess.asReadonly();
+  readonly hasFinalPassword=computed(()=>!!this.passwordRecord());
+  private accessGeneration=0;
+
+  lockFinalEditing(){
+    this.accessGeneration++;
+    this.editAccess.set(false);
+  }
+
+  async authorizeFinalEditing(current:string,replacement?:string){
+    this.requireDataFile();
+    const generation=++this.accessGeneration;
+    const checkSession=()=>{
+      if(generation!==this.accessGeneration || this.externalChange())
+        throw new Error('File or session changed. Reopen the linked file and try again.');
+    };
+    const saved=this.passwordRecord();
+    if(saved)await verifyPassword(saved,current);
+    else if(replacement===undefined)throw new Error('Set a password first.');
+    if(replacement!==undefined){
+      const record=await createPassword(replacement);
+      checkSession();
+      await this.file.writeCurrent({...this.exportBundle(),finalEditPassword:record});
+      checkSession();
+      this.passwordRecord.set(record);
+    }
+    checkSession();
+    this.editAccess.set(true);
+  }
+
+  async correctFinal(edit:QuotationRecord,type:PrintableDocumentType,shipment:string){
+    const original=this.findQuotation(edit.id);
+    if(!original)throw new Error('Quotation unavailable.');
+    const issue=issueChecks(edit,type)[0];
+    if(issue)throw new Error(issue);
+    const result=correctedDocument(original,edit,type,shipment,this.finalEditing());
+    const errors=this.validator.errors(edit,type);
+    if(errors.length)throw new Error(errors[0].message);
+    await this.saveDocumentChange(result);
+  }
   readonly company = signal<CompanyProfile>(structuredClone(demoCompany));
   readonly settings = signal<AppSettings>(structuredClone(demoSettings));
   readonly buyers = signal<Buyer[]>([]);
@@ -120,6 +166,9 @@ export class AppStoreService {
   readonly dataFileConnected = this.file.connected;
   readonly dataFileName = this.file.fileName;
   readonly diskStatus = this.file.diskStatus;
+  readonly externalChange = this.file.externalChange;
+  readonly integrityWarning = this.file.integrityWarning;
+  checkForChanges(force=false) { return this.file.checkForChanges(force); }
   readonly diskWarning = this.file.diskWarning;
   readonly fileBusy = this.file.busy;
   readonly fileApiSupported = this.file.fileApiSupported;
@@ -210,6 +259,10 @@ export class AppStoreService {
     if (this.hasRevision(value.quoteNumber, value.document.revisionNo, value.id)) {
       throw new Error('This quotation number and revision already exist. Choose a different revision.');
     }
+    if(value.document.documentStatus==='Final'){
+      const problem=issueChecks(value,'quotation')[0];
+      if(problem)throw new Error(problem);
+    }
     const shouldLock = value.document.documentStatus === 'Final';
     const record: QuotationRecord = {
       ...value,
@@ -221,6 +274,8 @@ export class AppStoreService {
     };
 
     record.documentHistory = [...(existing?.documentHistory ?? [])];
+    record.finalHistory = existing?.finalHistory;
+    record.shipmentCopies = existing?.shipmentCopies;
     record.frozen = { ...existing?.frozen };
     record.document = { ...record.document };
     for (const type of linkedTypes) {
@@ -241,9 +296,14 @@ export class AppStoreService {
   }
 
   private issue(record: QuotationRecord, type: Exclude<PrintableDocumentType,'quotation'>): void {
+    const problem=issueChecks(record,type)[0];
+    if(problem)throw new Error(type+' · '+problem);
     const errors = this.validator.errors(record,type);
     if (errors.length) throw new Error(type + ' cannot be finalized. ' + errors[0].message);
-    record.frozen![type] = freezeDocument(record);
+    const snapshot=freezeDocument(record);
+    if(record.order?.buyerReference) snapshot.document.purchaseOrderRef=record.order.buyerReference;
+    if(record.order?.po?.date)snapshot.document.poDate=record.order.po.date;
+    record.frozen![type] = snapshot;
     record.documentHistory!.unshift({ action:'Finalized', file:pdfName(record,type), at:nowIso() });
   }
 
@@ -279,8 +339,42 @@ export class AppStoreService {
       throw new Error('Only accepted final quotations can be converted.');
     }
     if (previous.some(q => q.quoteNumber.trim().toUpperCase() === quote.quoteNumber.trim().toUpperCase() && q.order)) throw new Error('An order already exists for this quotation.');
-    const order = { number: 'SO-' + quote.quoteNumber, createdAt: nowIso(), buyerReference: buyerReference.trim() };
+    const order = { number: 'SO-' + quote.quoteNumber, createdAt: nowIso(), buyerReference: /^(n\/a|pending|tba|-)$/i.test(buyerReference.trim())?'':buyerReference.trim(), po:blankPO() };
     await this.saveDocumentChange({ ...quote, order });
+  }
+
+  async saveBuyerPO(id:string,reference:string,draft:BuyerPO,action:'save'|'issue'|'release'){
+    const source=this.findQuotation(id);
+    if(!source?.order) throw new Error('Order not found.');
+    const q=structuredClone(source), order=q.order!, old=order.po;
+    const tracking=order.tracking??={stage:'Confirmed',due:'',notes:'',history:[],shipments:[]};
+    if(tracking.stage==='Cancelled'||old?.released)throw new Error('This review is locked.');
+    const p=structuredClone(draft);
+    if(p.confirmed!==(old?.confirmed??'') || p.released)throw new Error('Reload the current PO.');
+    const ref=reference.trim();
+    if(old?.confirmed && (ref!==order.buyerReference || (['date','checked','attachment','discrepancy','resolution'] as const)
+      .some(k=>JSON.stringify(p[k])!==JSON.stringify(old[k]))))throw new Error('The confirmed buyer PO is locked.');
+    if(ref!==order.buyerReference && tracking.shipments.some(s=>s.issued)) throw new Error('Issued shipment documents lock the buyer PO number.');
+    if(action==='issue'){
+      if(old?.confirmed)throw new Error('Confirmation already issued.');
+      p.confirmed=localDay();
+    }
+    if(action==='release'){
+      if(!old?.confirmed || tracking.stage==='On hold')throw new Error('Confirm the order and clear any hold first.');
+      p.released=localDay();
+    }
+    order.buyerReference=ref;
+    order.po=p;
+    const problem=poError(q);
+    if(problem)throw new Error(problem);
+    const events=[action==='issue'?'Sales order confirmation issued':action==='release'?'Production released by '+p.approver.trim():'Buyer PO saved'];
+    if(ref)events.push(ref);
+    if(p.discrepancy.trim() && p.discrepancy!==old?.discrepancy)events.push('Discrepancy recorded');
+    if(p.resolution.trim() && p.resolution!==old?.resolution)events.push('Resolution recorded');
+    if(p.bankRef&&p.bankRef!==old?.bankRef)events.push('Advance reference recorded');
+    if(p.lcRef&&p.lcRef!==old?.lcRef)events.push('LC reference recorded');
+    tracking.history.unshift({at:nowIso(),text:events.join(' · ')});
+    await this.saveDocumentChange(q);
   }
 
   async shipmentAction(id:string, shipmentId:string, type:ShippingDocument, finalize:boolean) {
@@ -293,6 +387,8 @@ export class AppStoreService {
     if (!copy) throw new Error('Shipment not found.');
     if (!finalize && t.stage==='Cancelled' && copy.document[docFields[type][2]] !== 'Final')
       throw new Error('Cancelled orders cannot issue new documents.');
+    const problem=finalize && issueChecks(copy,type)[0];
+    if(problem)throw new Error(problem);
     const errors = this.validator.errors(copy,type);
     if (errors.length) throw new Error(errors[0].message);
     const action = finalize ? 'Finalized' : 'Print requested';
@@ -303,16 +399,17 @@ export class AppStoreService {
     await this.saveDocumentChange(q);
   }
 
-  async saveCosts(id:string, changes:CostSheet):Promise<void>{
+  async saveCosts(id:string, changes:CostSheet, confirmed=false):Promise<void>{
     const q=this.findQuotation(id);
     if(!q?.order) throw new Error('Order not found.');
+    if(changes.closed && !confirmed) throw new Error('Confirm actual sales and expenses before closing.');
     const error=costError(q,changes);
     if(error) throw new Error(error);
     const order=structuredClone(q.order);
     if(order.costing?.closed && JSON.stringify({...order.costing,closed:false})!==JSON.stringify(changes))
       throw new Error('Reopen costing before making changes.');
     const tracking=order.tracking ??= {stage:'Confirmed',due:'',notes:'',history:[],shipments:[]};
-    const action=changes.closed?'Costing closed':order.costing?.closed?'Costing reopened':'Actual costs saved';
+    const action=changes.closed?'Costing closed · confirmed sales '+changes.salesCurrency+' '+changes.sales:order.costing?.closed?'Costing reopened':'Actual costs saved';
     tracking.history.unshift({at:nowIso(),text:action+' · '+changes.entries.length+' expenses'});
     order.costing=structuredClone(changes);
     await this.saveDocumentChange({...q,order});
@@ -328,8 +425,12 @@ export class AppStoreService {
     const error = allocationError(quote.lines,tracking.shipments) || trackingError(tracking,total,partialAllowed(quote.document.partialShipment),day);
     if (error) throw new Error(error);
     const before = quote.order.tracking;
+    if(quote.order.po && reference.trim()!==quote.order.buyerReference)throw new Error('Change the reference in Buyer PO.');
+    if(before?.stage!==tracking.stage && productionError(quote,tracking.stage))throw new Error(productionError(quote,tracking.stage));
+    if(quote.order.po && !quote.order.po.released && tracking.shipments.some(s=>s.departed && !before?.shipments.find(t=>t.id===s.id)?.departed))
+      throw new Error('Release production in Buyer PO before recording dispatch.');
     if(quote.order.costing){
-      const issue=costError({...quote,order:{...quote.order,tracking}},quote.order.costing);
+      const issue=costError({...quote,order:{...quote.order,tracking}},quote.order.costing,true);
       if(issue) throw new Error(issue);
       const pattern=(t?:Tracking)=>JSON.stringify((t?.shipments??[]).map(s=>[s.id,s.quantity,s.amounts]));
       if(quote.order.costing.closed && (pattern(before)!==pattern(tracking) ||
@@ -425,7 +526,7 @@ export class AppStoreService {
   nextQuoteNumber(_dateValue: string, tradeTerm: string): string {
     if (tradeTerm === 'LOCAL') {
       const numbers = this.quotations()
-        .map(q => /^AAF-LQ-(\d+)$/.exec(q.quoteNumber)?.[1])
+        .map(q => /^AAF-LQ-(\d+)$/.exec(q.quoteNumber.trim().toUpperCase())?.[1])
         .filter((value): value is string => !!value)
         .map(Number);
       const next = numbers.length ? Math.max(...numbers) + 1 : 1001;
@@ -433,7 +534,7 @@ export class AppStoreService {
     }
 
     const numbers = this.quotations()
-      .map(q => /^AAF-EQ-(\d+)$/.exec(q.quoteNumber)?.[1])
+      .map(q => /^AAF-EQ-(\d+)$/.exec(q.quoteNumber.trim().toUpperCase())?.[1])
       .filter((value): value is string => !!value)
       .map(Number);
     const start = Math.max(1, Number(this.settings().exportQuoteSequenceStart || 1010));
@@ -455,6 +556,7 @@ export class AppStoreService {
     return {
       version: 1,
       exportedAt: nowIso(),
+      finalEditPassword: this.passwordRecord(),
       company: structuredClone(this.company()),
       settings: structuredClone(this.settings()),
       buyers: structuredClone(this.buyers()),
@@ -574,6 +676,8 @@ export class AppStoreService {
   }
 
   private loadBundle(bundle: BackupBundle): void {
+    this.lockFinalEditing();
+    this.passwordRecord.set(bundle.finalEditPassword);
     this.company.set(bundle.company);
     this.settings.set(bundle.settings);
     this.buyers.set(sortByUpdatedAt(structuredClone(bundle.buyers)));

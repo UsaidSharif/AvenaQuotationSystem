@@ -41,3 +41,14 @@
 .payment-picker { display: flex; gap: 10px; flex-wrap: wrap; }
 .payment-picker select { flex: 1 1 230px; min-width: 0; }
 .payment-picker .button { flex: 1 0 auto; }
+.fold{min-width:0;border:1px solid var(--line);border-radius:10px;background:white}
+.fold>summary{cursor:pointer;padding:14px;font-weight:700;color:var(--green);background:#f5f9f7;border-radius:10px}
+.fold[open]>summary{border-bottom:1px solid var(--line);border-radius:10px 10px 0 0}
+.fold-body{padding:16px;min-width:0}
+.fold-body:not(.form-grid){display:grid;gap:14px}
+.fold-body .terms-help{margin:0}
+.document-controls{gap:10px}
+.sourcing-tools{margin:16px}
+.live-summary .fold{margin:12px 0}
+.live-summary .fold dl{padding:0 14px}
+@media(max-width:1100px){.live-summary{order:1}.wizard-steps button{scroll-margin:6px}}

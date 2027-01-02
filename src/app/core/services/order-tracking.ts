@@ -14,6 +14,9 @@ function shipmentFields(id: string, quantity: number) {
 }
 type Load = ReturnType<typeof shipmentFields> & {
   amounts?: number[];
+  invoiceFreight?:string; invoiceInsurance?:string; invoiceAdvance?:string;
+  creditNumber?:string; creditDate?:string; issuingBank?:string;
+  containerPlan?:string; lotDetails?:string; checklist?:string[];
   marks?: string; mode?: string; stuffing?: string; vgm?: number;
 };
 export type Shipment = Load & {
@@ -87,6 +90,9 @@ export function trackingError(t: Tracking, total: number, partial: boolean, toda
     if (!s || Object.entries(emptyShipment('',0)).some(([k,v]) => typeof s[k as keyof Shipment] !== typeof v)
       || !s.id.trim() || ids.has(s.id)) return prefix + 'Invalid or duplicate shipment record.';
     ids.add(s.id);
+    if([s,s.issued?.invoice,s.issued?.packing].some(load=>load&&
+      [load.invoiceFreight,load.invoiceInsurance,load.invoiceAdvance,load.creditNumber,load.creditDate,load.issuingBank,load.containerPlan,load.lotDetails].some(x=>x!==undefined&&typeof x!=='string'))||
+      (s.checklist!==undefined&&(!Array.isArray(s.checklist)||s.checklist.some(x=>typeof x!=='string'))))return prefix+'Invalid export details.';
     if (s.serial !== undefined) {
       if (!Number.isSafeInteger(s.serial) || s.serial < 1 || serials.has(s.serial)) return prefix + 'Invalid shipment number.';
       serials.add(s.serial);

@@ -297,6 +297,21 @@ export interface QuotationDocumentDetails {
   shippingMarks?: string;
   transportMode?: string;
   shipmentDate?: string;
+  invoiceFreight?: string; invoiceInsurance?: string; invoiceAdvance?: string; deliveryDeadline?:string;
+  piValidity?: string;
+  poDate?: string;
+  importerId?: string;
+  destinationCountry?: string;
+  actualCarrier?: string;
+  lotDetails?: string;
+  containerPlan?: string;
+  creditNumber?: string;
+  creditDate?: string;
+  issuingBank?: string;
+  governingLaw?: string;
+  disputeTerms?: string;
+  claimTerms?: string;
+  agreedTerms?: string;
   vesselName: string;
   voyageNumber: string;
   containerNumbers: string;
@@ -388,9 +403,13 @@ export interface QuoteLine {
 }
 
 export interface QuotationRecord extends BaseRecord {
+  finalHistory?: {at:string;type:PrintableDocumentType;shipment:string;copy:QuotationRecord}[];
+  shipmentCopies?: {shipment:string;type:'commercial-invoice'|'packing-list';copy:QuotationRecord}[];
   lines?: QuoteLine[];
   allocation?: Allocation;
   order?: { number: string; createdAt: string; buyerReference: string; tracking?: import('../services/order-tracking').Tracking;
+    confirmationCopy?: QuotationRecord;
+    po?: import('../services/buyer-po').BuyerPO;
     costing?: import('../services/profitability').CostSheet };
   frozen?: Partial<Record<Exclude<PrintableDocumentType, 'quotation'>, QuotationRecord>>;
   documentHistory?: { action: string; file: string; at: string }[];
@@ -409,6 +428,7 @@ export interface QuotationRecord extends BaseRecord {
 }
 
 export interface BackupBundle {
+  finalEditPassword?: import('../services/final-password').PasswordRecord;
   version: 1;
   exportedAt: string;
   company: CompanyProfile;

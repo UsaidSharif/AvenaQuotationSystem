@@ -1,11 +1,11 @@
 <section class="page-heading">
   <div><h1>Quotations</h1><p>Search, duplicate, print and update the status of saved quotations.</p></div>
-  <a class="button primary" routerLink="/quotes/new">＋ New quotation</a>
+  <div class="row-actions"><button class="button" (click)="exportCsv()">Export CSV</button><a class="button primary" routerLink="/quotes/new">＋ New quotation</a></div>
 </section>
 @if (error()) { <div class="notice danger page-error">{{ error() }}</div> }
 
 <section class="card filters">
-  <div class="field"><label>Search</label><input [ngModel]="search()" (ngModelChange)="search.set($event)" placeholder="Quote number, buyer, country or product"></div>
+  <div class="field"><label>Search</label><input [ngModel]="search()" (ngModelChange)="search.set($event)" placeholder="Quote, order, PO, invoice, buyer or product"></div>
   <div class="field"><label>Status</label><select [ngModel]="status()" (ngModelChange)="status.set($event)">@for (item of statuses; track item) {<option [value]="item">{{ item }}</option>}</select></div>
 </section>
 
@@ -21,7 +21,11 @@
             <td>{{ quote.input.containers }} × {{ quote.input.containerType }}<br><small>{{ quote.calculation.loading.totalNetMt }} MT · {{ quote.input.tradeTerm }}</small></td>
             <td><strong>{{quote.lines?"Avg ":""}}{{ quote.calculation.quotedPriceUsdPerMt | currency:'USD' }}/MT</strong><br><small>Total {{ quote.calculation.invoiceTotalUsd | currency:'USD':'symbol':'1.0-0' }}</small></td>
             <td><select class="status-select" [ngModel]="quote.status" (ngModelChange)="changeStatus(quote.id, $event)"><option>Draft</option><option>Sent</option><option>Under Negotiation</option><option>Accepted</option><option>Rejected</option><option>Expired</option></select></td>
-            <td><div class="row-actions"><a class="button compact" [routerLink]="['/quotes', quote.id, 'print']">Preview</a><a class="button compact" [routerLink]="['/quotes', quote.id, 'edit']">{{ store.isQuotationLocked(quote) ? 'New revision' : 'Edit' }}</a><button class="button compact" type="button" (click)="duplicate(quote.id)">Duplicate</button>@if (!store.hasFinalDocument(quote)) { <button class="button compact danger" type="button" (click)="remove(quote.id)">Delete</button> }</div></td>
+            <td><div class="row-actions"><a class="button compact" [routerLink]="['/quotes', quote.id, 'print']">Preview</a>
+              @if(quote.order){<a class="button compact" [routerLink]="['/orders',quote.id,'buyer-po']">Buyer PO</a>}
+              @else{<a class="button compact" [routerLink]="['/quotes',quote.id,'print']" [queryParams]="{document:'proforma'}">Proforma</a>}
+              @if(store.finalEditing() && store.isQuotationLocked(quote)){<a class="button compact" [routerLink]="['/quotes',quote.id,'edit']" [queryParams]="{correct:'quotation'}">Edit final</a>}
+              <a class="button compact" [routerLink]="['/quotes', quote.id, 'edit']">{{ store.isQuotationLocked(quote) ? 'New revision' : 'Edit' }}</a><button class="button compact" type="button" (click)="duplicate(quote.id)">Duplicate</button>@if (!store.hasFinalDocument(quote)) { <button class="button compact danger" type="button" (click)="remove(quote.id)">Delete</button> }</div></td>
           </tr>
         }
       </tbody>
@@ -30,4 +34,3 @@
     <div class="empty-state"><h3>No matching quotations</h3><p>Create a new quotation or change the filters.</p></div>
   }
 </section>
-  <button class="button" (click)="exportCsv()">Export CSV</button>

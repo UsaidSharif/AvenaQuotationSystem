@@ -13,7 +13,30 @@
 .document-tools select { margin:10px 0; padding:6px; }
 .document-tools table { min-width:420px; }
 .changed td { background:#fff4d5; }
+@media print {
+  tr, .signature-grid, .document-declaration { break-inside:avoid; }
+  thead { display:table-header-group; }
+  .business-page, .standard-page, .proforma-page { print-color-adjust:exact; }
+}
 .proforma-page { position:relative; }
 .draft-copy::after { content:"DRAFT"; position:absolute; top:48%; left:50%; transform:translate(-50%,-50%) rotate(-32deg); color:rgba(60,89,81,.13); font:900 clamp(48px,13vw,94pt) Arial; letter-spacing:.09em; z-index:2; pointer-events:none; print-color-adjust:exact; }
 .signed-image { display:block; width:32mm; height:11mm; object-fit:contain; margin:auto; }
 @media print { .blocked-copy { display:none !important; } .draft-copy::after { font-size:94pt; } }
+.export-info,.annex-export p {font-size:10.5px;line-height:1.45;overflow-wrap:anywhere;white-space:pre-line;margin:8px 0}
+.export-info {border-left:2px solid #b89642;padding-left:8px}
+:host .annex-export,:host .business-page,:host .proforma-page,:host .contract-page,:host .contract-terms-page {height:auto;overflow:visible;overflow-wrap:anywhere}
+@media print{
+  :host .standard-page,:host .proforma-page {height:auto;min-height:296mm;overflow:visible;padding-bottom:17mm}
+  .annex-export {break-before:page}
+  :host .business-page .proforma-meta {margin:9px 0}
+  :host .business-page .document-party-box {padding:6px 10px;margin-bottom:7px}
+  :host .business-page .document-party-box p {margin:1px 0 4px}
+  :host .business-page .export-info {margin:5px 0;line-height:1.32}
+  :host .business-page .shipment-grid {margin-top:6px}
+  :host .business-page .shipment-grid h3 {margin:4px 0}
+  :host .business-page .shipment-grid p {margin:3px 0}
+  :host .business-page .document-declaration {margin-top:12px;padding-top:8px}
+  :host .business-page .document-declaration>div {min-height:65px}
+  tr,.export-info,.weight-summary {break-inside:avoid}
+  h2,h3 {break-after:avoid}
+}

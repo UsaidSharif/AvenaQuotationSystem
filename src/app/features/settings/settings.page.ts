@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnInit, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, HostListener, OnInit, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { AppStoreService } from '../../core/services/app-store.service';
 
@@ -12,6 +12,37 @@ export class SettingsPage implements OnInit {
   private readonly fb = inject(FormBuilder);
   private readonly changeDetector = inject(ChangeDetectorRef);
   readonly store = inject(AppStoreService);
+  readonly accessMode=signal<'setup'|'unlock'|'change'|null>(null);
+  readonly checking=signal(false);
+  readonly accessError=signal('');
+  readonly credentials=this.fb.nonNullable.group({current:'',password:'',repeat:''});
+
+  showAccess(mode:'setup'|'unlock'|'change'|null){
+    this.credentials.reset();
+    this.accessError.set('');
+    this.accessMode.set(mode);
+  }
+
+  async authorize(){
+    const mode=this.accessMode();
+    if(!mode || this.checking())return;
+    const {current,password,repeat}=this.credentials.getRawValue();
+    if(mode!=='unlock' && password!==repeat){
+      this.accessError.set('The new passwords do not match.');
+      return;
+    }
+    this.checking.set(true);
+    this.accessError.set('');
+    try{
+      await this.store.authorizeFinalEditing(current,mode==='unlock'?undefined:password);
+      this.showAccess(null);
+    }catch(error){
+      this.credentials.controls.current.reset();
+      this.accessError.set(error instanceof Error?error.message:'Could not enable final edits.');
+    }finally{
+      this.checking.set(false);
+    }
+  }
   readonly savedMessage = signal('');
   readonly error = signal('');
 
@@ -34,9 +65,23 @@ export class SettingsPage implements OnInit {
     exportQuoteSequenceStart: [1010, Validators.min(1)],
   });
 
+  private companySnapshot = '';
+  private defaultsSnapshot = '';
+  get dirty() {
+    return JSON.stringify(this.companyForm.getRawValue()) !== this.companySnapshot ||
+      JSON.stringify(this.defaultsForm.getRawValue()) !== this.defaultsSnapshot;
+  }
+  canLeave() {
+    return !this.checking() && !this.store.fileBusy() && (!this.dirty || confirm('Discard unsaved company or default settings?'));
+  }
+  @HostListener('window:beforeunload', ['$event'])
+  warn(event: BeforeUnloadEvent) { if (this.dirty) event.preventDefault(); }
+
   ngOnInit(): void {
     this.companyForm.patchValue(this.store.company());
     this.defaultsForm.patchValue(this.store.settings());
+    this.companySnapshot = JSON.stringify(this.companyForm.getRawValue());
+    this.defaultsSnapshot = JSON.stringify(this.defaultsForm.getRawValue());
   }
 
   async setImage(input: HTMLInputElement, key: 'logoImage' | 'signatureImage'): Promise<void> {
@@ -59,9 +104,14 @@ export class SettingsPage implements OnInit {
   }
 
   async saveCompany(): Promise<void> {
-    if (this.companyForm.invalid) return;
+    if (this.companyForm.invalid) {
+      this.error.set('Enter the company legal name before saving.');
+      return;
+    }
     try {
-      await this.store.saveCompany({ ...this.store.company(), ...this.companyForm.getRawValue() });
+      const values = this.companyForm.getRawValue();
+      await this.store.saveCompany({ ...this.store.company(), ...values });
+      this.companySnapshot = JSON.stringify(values);
       this.showSaved('Company details saved.');
     } catch (error: unknown) {
       this.error.set(error instanceof Error ? error.message : 'Unable to save company details.');
@@ -69,9 +119,14 @@ export class SettingsPage implements OnInit {
   }
 
   async saveDefaults(): Promise<void> {
-    if (this.defaultsForm.invalid) return;
+    if (this.defaultsForm.invalid) {
+      this.error.set('Check the exchange rate and default settings before saving.');
+      return;
+    }
     try {
-      await this.store.saveSettings({ ...this.store.settings(), ...this.defaultsForm.getRawValue() });
+      const values = this.defaultsForm.getRawValue();
+      await this.store.saveSettings({ ...this.store.settings(), ...values });
+      this.defaultsSnapshot = JSON.stringify(values);
       this.showSaved('Default calculation settings saved.');
     } catch (error: unknown) {
       this.error.set(error instanceof Error ? error.message : 'Unable to save default settings.');

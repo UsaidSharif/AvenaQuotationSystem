@@ -6,6 +6,7 @@
 progress { width:100%; accent-color:var(--green); }
 small { color:var(--muted); }
 summary { cursor:pointer; font-weight:700; }
+.shipment-extra summary{padding:10px 0;color:var(--green)}.shipment-extra .form-grid{margin-top:12px}
 .card-header, .actions { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
 h2, h3 { margin:0; }
 fieldset { margin:0; border:0; min-width:0; padding:0; }

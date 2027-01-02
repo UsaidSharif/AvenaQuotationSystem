@@ -1,0 +1,27 @@
+:host,.grid,.grid>*{min-width:0;max-width:100%}
+.check{display:flex;align-items:flex-start;gap:10px;line-height:1.45;cursor:pointer}
+.check input{width:18px;height:18px;flex:none;accent-color:var(--green);margin:1px 0}
+.attachment{padding:0 20px 20px}
+.confirmation{padding:26px;line-height:1.45}
+.confirmation p{margin:5px 0}
+.letter,.parties,.signatures{display:flex;justify-content:space-between;gap:24px;margin-bottom:16px}
+.letter{color:var(--green);border-bottom:3px solid currentColor;padding-bottom:15px}
+.letter strong{font-size:1.2rem}
+.letter>div:last-child{text-align:right}
+.parties small,.parties b{display:block}
+.parties p b{display:inline}
+.confirmation table{margin:12px 0}
+.confirmation :is(td,th):not(:first-child){text-align:right;white-space:nowrap}
+.signatures{margin:54px 0 0;font-size:.85rem}
+.signatures>div{width:45%;border-top:1px solid #8ea29e;padding-top:7px}
+footer small{flex:1 1 260px}
+@media screen and (max-width:700px){.confirmation{padding:14px}.letter,.parties{display:grid;gap:8px}.letter>div:last-child{text-align:left}footer .button{padding:8px;font-size:.8rem}footer{gap:6px}}
+@media print{
+  .grid,.confirmation,.table-wrap{display:block;overflow:visible}
+  .confirmation{padding:12mm;font-size:10pt;color:#172e29}
+  .confirmation table{width:100%;min-width:0;font-size:9pt}
+  .confirmation td,.confirmation th{padding:7px;white-space:normal}
+  .signatures,tr{break-inside:avoid}
+  tfoot{display:table-row-group}
+  .no-print{display:none!important}
+}

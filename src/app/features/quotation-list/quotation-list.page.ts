@@ -33,7 +33,9 @@ export class QuotationListPage {
     const query = this.search().trim().toLowerCase();
     return this.store.quotations().filter(quote => {
       const statusMatch = this.status() === 'All' || quote.status === this.status();
-      const text = `${quote.quoteNumber} ${quote.snapshots.buyer.companyName} ${quote.snapshots.buyer.country} ${lineSummary(quote)}`.toLowerCase();
+      const text = [quote.quoteNumber,quote.order?.number,quote.order?.buyerReference,quote.document.purchaseOrderRef,
+        quote.document.proformaInvoiceNumber,quote.document.salesContractNumber,quote.document.commercialInvoiceNumber,
+        quote.document.packingListNumber,quote.snapshots.buyer.companyName,quote.snapshots.buyer.country,lineSummary(quote)].join(' ').toLowerCase();
       return statusMatch && (!query || text.includes(query));
     });
   });

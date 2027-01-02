@@ -14,7 +14,14 @@
     @if (store.needsQuotationRecalculation(record) && !store.isQuotationLocked(record)) { <button class="button" type="button" [disabled]="recalculating()" (click)="recalculateSavedDraft()">{{ recalculating() ? 'Recalculating…' : 'Recalculate Draft' }}</button> }
     @if(!shipmentId){<a class="button" [routerLink]="['/quotes', record.id, 'edit']">{{ store.isQuotationLocked(record) ? 'Create Revision' : 'Edit' }}</a>}
   }
-  <button class="button primary" type="button" [disabled]="!quote() || working() || recalculating() || validationErrors().length > 0" (click)="documentAction(false)">Print / Save PDF</button>
+  @if(store.finalEditing() && !earlier() && quote();as selected){
+    @if(documentStatus(selected)==='Final'){
+      <a class="button" [routerLink]="['/quotes',id,'edit']" [queryParams]="{correct:documentType(),shipment:shipmentId}">Edit final</a>
+    } @else if(!shipmentId && source()?.document?.documentStatus==='Final'){
+      <a class="button" [routerLink]="['/quotes',id,'edit']" [queryParams]="{correct:'quotation',controls:1}">Edit document</a>
+    }
+  }
+  <button class="button primary" type="button" [disabled]="!!earlier() || !quote() || working() || recalculating() || validationErrors().length > 0" (click)="documentAction(false)">Print / Save PDF</button>
 </div>
 
 @if (quote(); as record) {
@@ -22,19 +29,26 @@
     @if (shipment(); as load) {
       <p><b>{{ source()?.order?.number }} · Shipment {{ load.serial || (source()?.order?.tracking?.shipments?.indexOf(load) ?? 0)+1 }} · {{ load.quantity }} MT</b> · PO {{ record.document.purchaseOrderRef || 'pending' }}</p>
     } @else if (source()?.order; as order) {
-      <p><b>Sales order {{ order.number }}</b> · {{ order.createdAt | date }} · Buyer PO {{ order.buyerReference || 'pending' }} · <a [routerLink]="['/orders',record.id]">Manage shipments</a></p>
+      <p><b>Sales order {{ order.number }}</b> · {{ order.createdAt | date }} · Buyer PO {{ order.buyerReference || 'pending' }} · <a [routerLink]="['/orders',record.id]">Manage shipments</a> · <a [routerLink]="['/orders',record.id,'buyer-po']">Buyer PO &amp; confirmation</a></p>
     } @else if (documentType() === 'quotation' && record.status === 'Accepted' && record.document.documentStatus === 'Final') {
       <button class="button compact" [disabled]="working() || !!validationErrors().length" (click)="convert()">Convert to sales order</button>
+    }
+    @if(priorCopies().length){
+      <label>Document version <select #version [value]="priorIndex()" (change)="priorIndex.set(+version.value);signed.set(false)">
+        <option value="-1">Current</option>
+        @for(entry of priorCopies();track $index){<option [value]="$index">Before {{entry.at | date:'medium'}} · {{ $index+1 }}</option>}
+      </select></label>
+      @if(earlier()){<div class="notice warning">Earlier copy · read only. Select Current to edit or print.</div>}
     }
     <div class="file-line">
       <div><small>Suggested PDF filename</small><strong>{{ filename() }}</strong></div>
       @if (documentStatus(record) === 'Final') {
-        <span class="badge success">Final · Locked</span>
+        <span class="badge success">Final · {{earlier() ? "Earlier copy" : store.finalEditing() ? "Edits enabled" : "Locked"}}</span>
         @if (record.snapshots.company.signatureImage) {
           <label><input type="checkbox" [checked]="signed()" (change)="signed.set(!signed())"> Include authorized signature</label>
         }
       } @else if (documentType() !== 'quotation') {
-        <button class="button compact" [disabled]="working() || !!validationErrors().length" (click)="documentAction(true)">Finalize this document</button>
+        <button class="button compact" [disabled]="working() || !!validationErrors().length || !!pending().length" (click)="documentAction(true)">Finalize this document</button>
       }
     </div>
     @if (revisions().length && documentType() === 'quotation') {
@@ -62,11 +76,12 @@
 }
 
 <div class="pdf-validation no-print" [class.has-errors]="validationErrors().length > 0">
-  <div class="pdf-validation-heading"><div><strong>Pre-PDF validation</strong><span>{{ validationErrors().length }} critical · {{ validationWarnings().length }} advisory</span></div>@if (validationErrors().length === 0) { <span class="validation-ready">✓ PDF checks passed</span> } @else { <span class="validation-blocked">PDF blocked</span> }</div>
+  <div class="pdf-validation-heading"><div><strong>Pre-PDF validation</strong><span>{{ validationErrors().length }} critical · {{ validationWarnings().length }} advisory</span></div>@if (validationErrors().length === 0) { <span class="validation-ready">{{pending().length || validationWarnings().length ? "Review before sending" : "✓ PDF checks passed"}}</span> } @else { <span class="validation-blocked">PDF blocked</span> }</div>
   <small>Check the buyer’s instructions, destination rules and any letter of credit before issue. PDF checks do not certify compliance.</small>
   @if (!shipmentId && (documentType()==='commercial-invoice' || documentType()==='packing-list') && source()?.order) {
     <div class="notice warning">This copy covers the full quoted quantity. Check it against the actual shipment. Order updates do not change the printed details.</div>
   }
+  @for(problem of pending();track $index){<div class="notice warning">{{quote() && documentStatus(quote()!)==='Draft'?'Before finalizing':'Review issued copy'}} · {{problem}}</div>}
   @if (validationMessage()) { <div class="notice danger">{{ validationMessage() }}</div> }
   @if (recalculationMessage()) { <div class="notice success">{{ recalculationMessage() }}</div> }
   @if (recalculationError()) { <div class="notice danger">{{ recalculationError() }}</div> }
@@ -80,6 +95,40 @@
 </div>
 
 @if (quote(); as record) {
+<ng-template #payments>
+  <section class="export-info">
+    <strong>Total in words · {{words(totalValue(record),record.input.quoteCurrency)}}</strong>
+    @for(row of parts(record,totalValue(record));track $index){
+      <div>{{row.percent}}% {{row.label}} · {{record.input.quoteCurrency}} {{row.amount|number:'1.2-2'}}</div>
+    }
+    @if(record.document.deliveryDeadline){<div>Agreed delivery deadline · {{record.document.deliveryDeadline}}</div>}
+    @if(documentType()==='commercial-invoice'){
+      @let currency=record.input.quoteCurrency;
+      @if(record.document.invoiceFreight){<div>Freight included · {{currency}} {{numeric(record.document.invoiceFreight)|number:'1.2-2'}}</div>}
+      @if(record.document.invoiceInsurance){<div>Insurance included · {{currency}} {{numeric(record.document.invoiceInsurance)|number:'1.2-2'}}</div>}
+      @if(record.document.invoiceAdvance){<div>Advance applied · {{currency}} {{numeric(record.document.invoiceAdvance)|number:'1.2-2'}} · Balance due {{currency}} {{(totalValue(record)-numeric(record.document.invoiceAdvance))|number:'1.2-2'}}</div>}
+    }
+    @if(record.document.creditNumber && showCredit()){
+      <div>Credit reference {{record.document.creditNumber}} · {{record.document.creditDate}} · {{record.document.issuingBank}}</div>
+    }
+  </section>
+</ng-template>
+<ng-template #cargo>
+  <section class="export-info">
+    @if(record.document.poDate){<span>PO date {{record.document.poDate}} · </span>}
+    @if(record.document.importerId){<span>Importer ID {{record.document.importerId}} · </span>}
+    Destination country {{record.document.destinationCountry||record.snapshots.logistics.country}} · {{packages(record)}} outer packages · {{record.calculation.loading.totalNetKg|number:'1.0-3'}} kg net · {{grossWeight(record)|number:'1.0-3'}} kg gross {{allocation(record).rows.length&&!allocation(record).error?'(measured)':'(estimated)'}}
+    @if(record.document.lotDetails){<div>{{record.document.lotDetails}}</div>}
+  </section>
+</ng-template>
+<ng-template #containers>
+  @if(allocation(record);as plan){
+    @if(plan.rows.length && !plan.error){
+      <table class="standard-table"><thead><tr><th>Container</th><th>Seal</th><th>Packages</th><th>Net kg</th><th>Gross cargo kg</th></tr></thead>
+      <tbody>@for(row of plan.rows;track $index){<tr><td>{{row.id}}</td><td>{{row.seal}}</td><td>{{row.count}}</td><td>{{row.net}}</td><td>{{row.gross}}</td></tr>}</tbody></table>
+    }
+  }
+</ng-template>
 <ng-template #goods>
   <table class="standard-table mixed-goods">
     <thead><tr><th>Product / HS / origin</th><th>Packing</th><th>Net MT</th><th>{{record.input.quoteCurrency}} / MT</th><th>Amount</th></tr></thead>
@@ -199,21 +248,29 @@
         </header>
         <div class="gold-rule"></div>
         <h1 class="standard-title">ANNEX A - SHIPMENT, LC & DOCUMENTS</h1>
-        <p class="subtitle">Shipment and documentary-credit controls forming part of this quotation.</p>
+        <p class="subtitle">Shipment and payment terms forming part of this quotation.</p>
 
-        <h2 class="section-title">SHIPMENT & DOCUMENTARY CREDIT CONTROLS</h2>
+        <h2 class="section-title">{{showCredit()?'SHIPMENT & DOCUMENTARY CREDIT CONTROLS':'SHIPMENT & PAYMENT TERMS'}}</h2>
         <table class="standard-table specification-table"><tbody>
           <tr><th>Partial Shipment</th><td>{{ record.document.partialShipment }}</td><th>Transshipment</th><td>{{ record.document.transshipment }}</td></tr>
           <tr><th>Vessel Service</th><td>{{ record.document.vesselService }}</td><th>Container Stuffing</th><td>{{ record.document.containerStuffing }}</td></tr>
           <tr><th>Stuffing Date</th><td>{{ record.document.stuffingDate || 'TBC' }}</td><th>Seal Number</th><td>{{ record.document.sealNumber || 'TBC' }}</td></tr>
           <tr><th>VGM</th><td>{{ record.document.verifiedGrossMassKg ? (record.document.verifiedGrossMassKg | number:'1.0-0') + ' kg' : 'TBC' }}</td><th>ETD / ETA</th><td>{{ record.document.etd || 'TBC' }} / {{ record.document.eta || 'TBC' }}</td></tr>
           <tr><th>Shipment Commencement</th><td>{{ record.document.shipmentCommencement }}</td><th>Latest Shipment Date</th><td>{{ record.document.latestShipmentDateText }}</td></tr>
+          @if(showCredit()){
           <tr><th>LC Expiry Place</th><td>{{ record.document.lcExpiryPlace }}</td><th>Presentation Period</th><td>{{ record.document.presentationPeriod }}</td></tr>
           <tr><th>LC Confirmation</th><td>{{ record.document.lcConfirmation }}</td><th>Confirmation Charges</th><td>{{ record.document.confirmationCharges }}</td></tr>
           <tr><th>Bank Charges</th><td>{{ record.document.bankCharges }}</td><th>Amendment Charges</th><td>{{ record.document.amendmentCharges }}</td></tr>
           <tr><th>Quantity / Value Tolerance</th><td>+/- {{ record.document.quantityTolerancePercent | number:'1.0-2' }}% maximum</td><th>Document Discrepancy Charges</th><td>{{ record.document.documentDiscrepancyCharges }}</td></tr>
           <tr><th>Draft LC Review</th><td>{{ record.document.draftLcReview }}</td><th>LC Governing Rules</th><td>{{ record.document.lcGoverningRules }}</td></tr>
-          <tr><th>Freight Validity</th><td>{{ record.document.freightValidity }}</td><th>Insurance for CIF</th><td>{{ record.document.insuranceForCif }}</td></tr>
+          } @else {
+          <tr><th>Bank Charges</th><td>{{record.document.bankCharges}}</td><th>Quantity / Value Tolerance</th><td>± {{record.document.quantityTolerancePercent|number:'1.0-2'}}% maximum</td></tr>
+          }
+          <tr><th>Freight Validity</th>
+            @if(record.input.tradeTerm==='CIF'||(record.document.insuranceForCif && record.document.insuranceForCif!=='N/A')){
+              <td>{{record.document.freightValidity}}</td><th>Insurance for CIF</th><td>{{record.document.insuranceForCif}}</td>
+            }@else{<td colspan="3">{{record.document.freightValidity}}</td>}
+          </tr>
           <tr><th>Taxes / Duties</th><td>{{ record.document.taxesDuties }}</td><th>Special Legalization</th><td>{{ record.document.specialLegalization }}</td></tr>
           <tr><th>Buyer Documentary Wording</th><td>{{ record.document.buyerDocumentaryWording }}</td><th>Final Shipment Instructions</th><td>{{ record.document.finalShipmentInstructions }}</td></tr>
         </tbody></table>
@@ -261,10 +318,17 @@
       </header>
       <section class="proforma-meta"><div><span>Buyer</span><strong>{{ record.snapshots.buyer.companyName }}</strong><p>{{ record.snapshots.buyer.contactPerson }}<br>{{ record.snapshots.buyer.address }} {{ record.snapshots.buyer.city }}<br>{{ record.snapshots.buyer.country }}</p></div><div><p><span>Date</span><strong>{{ documentDate(record, 'proforma') | date:'dd MMMM yyyy' }}</strong></p><p><span>Reference quotation</span><strong>{{ record.quoteNumber }}</strong></p><p><span>Purchase Order</span><strong>{{ record.document.purchaseOrderRef || 'N/A' }}</strong></p><p><span>Currency</span><strong>{{ record.input.quoteCurrency }}</strong></p></div></section>
 @if(record.lines){<ng-container [ngTemplateOutlet]="goods"></ng-container>} @else {
-      <table class="pi-goods"><thead><tr><th>Description</th><th>Packing</th><th>Quantity</th><th>Price / MT</th><th>Total</th></tr></thead><tbody><tr><td>{{ productDisplay(record) }}<br>{{ record.snapshots.product.origin }} · HS {{ record.snapshots.product.hsCode }}</td><td>{{ record.snapshots.packaging.description }}</td><td>{{ record.calculation.loading.totalNetMt | number:'1.2-6' }} MT</td><td>{{ unitPrice(record) | currency:record.input.quoteCurrency:'symbol':'1.0-2' }}</td><td>{{ totalValue(record) | currency:record.input.quoteCurrency:'symbol':'1.0-2' }}</td></tr></tbody></table>
+      <table class="pi-goods"><thead><tr><th>Description</th><th>Packing</th><th>Quantity</th><th>Price / MT</th><th>Total</th></tr></thead><tbody><tr><td>{{ productDisplay(record) }}<br>Crop {{record.snapshots.product.cropYear}} · {{record.snapshots.product.brokenPercent}}% broken max · {{ record.snapshots.product.origin }} · HS {{ record.snapshots.product.hsCode }}</td><td>{{ record.snapshots.packaging.description }}</td><td>{{ record.calculation.loading.totalNetMt | number:'1.2-6' }} MT</td><td>{{ unitPrice(record) | currency:record.input.quoteCurrency:'symbol':'1.0-2' }}</td><td>{{ totalValue(record) | currency:record.input.quoteCurrency:'symbol':'1.0-2' }}</td></tr></tbody></table>
 }
-      <div class="pi-grid"><div><h3>Shipment</h3><p><b>Quote valid through</b> {{ validUntil(record) | date:'dd MMM yyyy' }} (PKT)</p><p><b>Shipment period</b> {{ record.input.shipmentDays }} days · {{ record.document.shipmentCommencement }}</p><p><b>Trade term:</b> {{ incotermText(record) }}</p><p><b>Port of loading:</b> {{ record.snapshots.logistics.portOfLoading }}</p><p><b>Destination:</b> {{ record.snapshots.logistics.portOfDischarge }}</p><p><b>Payment:</b> {{ record.input.paymentTerms }}</p></div><div><h3>Beneficiary bank details</h3><p><b>Beneficiary:</b> {{ record.snapshots.company.legalName }}</p>@if (documentStatus(record)==='Final') {<p><b>Bank:</b> {{ record.snapshots.company.bankName || 'Verify separately' }}</p><p><b>Account / IBAN:</b> {{ record.snapshots.company.accountIban || 'Verify separately' }}</p><p><b>SWIFT:</b> {{ record.snapshots.company.swiftCode || 'Verify separately' }}</p>} @else {<p>Bank instructions will appear on the final pro forma invoice.</p>}</div></div>
+      <ng-container [ngTemplateOutlet]="cargo"></ng-container>
+      <ng-container [ngTemplateOutlet]="payments"></ng-container>
+      <div class="pi-grid"><div><h3>Shipment</h3>
+      <p>PI valid through {{(record.document.piValidity||validUntil(record))|date:'dd MMM yyyy'}} · Quotation Rev {{record.document.revisionNo}}</p>
+      <p>{{shipmentPlan(record)}} · Tolerance ±{{record.document.quantityTolerancePercent}}%</p>
+      <p>Partial shipments {{record.document.partialShipment}} · Transshipment {{record.document.transshipment}}</p><p><b>Quote valid through</b> {{ validUntil(record) | date:'dd MMM yyyy' }} (PKT)</p><p><b>Shipment period</b> {{ record.input.shipmentDays }} days · {{ record.document.shipmentCommencement }}</p><p><b>Trade term:</b> {{ incotermText(record) }}</p><p><b>Port of loading:</b> {{ record.snapshots.logistics.portOfLoading }}</p><p><b>Destination:</b> {{ record.snapshots.logistics.portOfDischarge }}</p><p><b>Payment:</b> {{ record.input.paymentTerms }}</p></div><div><h3>Beneficiary bank details</h3><p><b>Beneficiary:</b> {{ record.snapshots.company.legalName }}</p>@if (documentStatus(record)==='Final') {<p><b>Bank:</b> {{ record.snapshots.company.bankName || 'Verify separately' }}</p><p><b>Account / IBAN:</b> {{ record.snapshots.company.accountIban || 'Verify separately' }}</p><p><b>SWIFT:</b> {{ record.snapshots.company.swiftCode || 'Verify separately' }}</p>} @else {<p>Bank instructions will appear on the final pro forma invoice.</p>}</div></div>
       @if (signed()) { <img class="signed-image" [src]="record.snapshots.company.signatureImage" alt="Authorized signature"> }
+      @if(documentStatus(record)==='Final'){<p class="export-info">{{record.snapshots.company.bankBranch}} {{record.snapshots.company.bankAddress}}</p>}
+      <p class="export-info">Buyer acceptance · Name __________________ Signature __________________ Date __________</p>
       <p class="pi-note">This document is a Proforma Invoice and not a tax invoice. Bank details should be independently verified through the official Avena contact information.</p>
     </article>
   } @else if (documentType() === 'sales-contract') {
@@ -300,8 +364,9 @@
           <tr><th>Shipment Period</th><td>{{ record.input.shipmentDays }} calendar days · {{ record.document.shipmentCommencement }}</td><th>Vessel Service</th><td>{{ record.document.vesselService }}</td></tr>
           <tr><th>Payment Terms</th><td colspan="3">{{ record.input.paymentTerms }}@if (record.input.paymentMethod !== 'split') { · {{ record.input.advancePercent }}% advance / {{ record.input.balancePercent }}% balance · {{ record.input.paymentTrigger }} }</td></tr>
         </tbody></table>
+        <ng-container [ngTemplateOutlet]="payments"></ng-container>
         <p class="contract-intro">The parties agree that this page, the following contract conditions, and the referenced product and packing details form the complete Sales Contract.</p>
-        <footer class="standard-footer"><span>{{ record.snapshots.company.website }} | {{ record.snapshots.company.email }}</span><span>Page 1 of 2</span></footer>
+        <footer class="standard-footer"><span>{{ record.snapshots.company.website }} | {{ record.snapshots.company.email }}</span><span>Contract · 1 / 3</span></footer>
       </section>
       <section [class.draft-copy]="documentStatus(record) === 'Draft'" [class.blocked-copy]="validationErrors().length > 0" class="standard-page terms-page contract-terms-page">
         <header class="standard-header"><img class="avena-logo" [src]="record.snapshots.company.logoImage || 'assets/avena-logo.png'" alt="Avena Agro Foods logo"><div class="standard-company"><strong>{{ record.snapshots.company.legalName }}</strong><em>Sales Contract {{ documentNumber(record, 'sales-contract') }}</em></div></header>
@@ -313,7 +378,31 @@
         <section class="terms-section"><h2 class="section-title">ACCEPTANCE AND CONTRACT STATUS</h2><ul>@for (item of contractAcceptance(record.document.authenticityAcceptanceTerms); track item) {<li><strong>{{ termLabel(item) }}</strong>{{ termBody(item) }}</li>}</ul></section>
         <div class="security-notice">{{ record.document.securityNotice }}</div>
         <div class="signature-grid"><div><strong>FOR THE SELLER</strong><span class="signature-space">@if (signed()) { <img class="signed-image" [src]="record.snapshots.company.signatureImage" alt="Authorized signature"> }</span><b>{{ record.snapshots.company.authorizedSignatory }}</b><small>{{ record.snapshots.company.authorizedDesignation }} · Date: ____________</small></div><div><strong>FOR THE BUYER</strong><span class="signature-space"></span><b>{{ record.snapshots.buyer.contactPerson || 'Authorized Representative' }}</b><small>{{ record.snapshots.buyer.companyName }} · Date: ____________</small></div></div>
-        <footer class="standard-footer"><span>{{ record.snapshots.company.website }} | {{ record.snapshots.company.email }}</span><span>Page 2 of 2</span></footer>
+        <footer class="standard-footer"><span>{{ record.snapshots.company.website }} | {{ record.snapshots.company.email }}</span><span>Contract · 2 / 3</span></footer>
+      </section>
+      <section class="standard-page annex-export" [class.draft-copy]="documentStatus(record)==='Draft'" [class.blocked-copy]="validationErrors().length>0">
+        <h1 class="standard-title">ANNEX A · AGREED SPECIFICATIONS &amp; CONDITIONS</h1>
+        <p>{{record.snapshots.company.legalName}} · Contract {{documentNumber(record,'sales-contract')}} · Quote {{record.quoteNumber}} Rev {{record.document.revisionNo}}</p>
+        @for(item of lineRecords(record);track $index){
+          @let product=item.snapshots.product;
+          <h2 class="section-title">{{$index+1}} · {{productDisplay(item)}} · {{item.calculation.loading.totalNetMt}} MT</h2>
+          <table class="standard-table"><tbody>
+            <tr><th>Origin / crop / HS</th><td>{{product.origin}} · {{product.cropYear}} · {{product.hsCode}}</td></tr>
+            <tr><th>Quality</th><td>Broken max {{product.brokenPercent}}% · Moisture max {{product.moistureMaxPercent}}% · AGL {{product.aglMm??'N/A'}} mm · Foreign matter {{product.foreignMatterPercent}}%</td></tr>
+            <tr><th>Grain limits</th><td>Yellow {{product.yellowGrainsMaxPercent}}% · Damaged {{product.damagedDiscolouredMaxPercent}}% · Paddy {{product.paddyGrainsPercent}}% · Chalky {{product.chalkyGrainsMaxPercent}}% · Other varieties {{product.otherVarietiesAdmixtureMaxPercent}}%</td></tr>
+            <tr><th>Processing / sample</th><td>{{product.millingDegreePolish}} · {{product.sortexStatus}} · {{product.samplingBasis}} · {{product.referenceSample}}</td></tr>
+            <tr><th>Packaging</th><td>{{item.snapshots.packaging.description}} · {{item.snapshots.packaging.brandingType}} · {{item.snapshots.packaging.retailBagKg}} kg</td></tr>
+          </tbody></table>
+        }
+        <h2 class="section-title">DOCUMENTS AND AGREED TERMS</h2>
+        <p>{{record.document.standardDocumentsIncluded}}</p>
+        <p>Partial shipments {{record.document.partialShipment}} · Transshipment {{record.document.transshipment}} · Freight validity {{record.document.freightValidity}}</p>
+        <p><b>Governing law</b> · {{record.document.governingLaw||'Not specified'}}</p>
+        <p><b>Dispute resolution</b> · {{record.document.disputeTerms||'Not specified'}}</p>
+        <p><b>Inspection and claims</b> · {{record.document.claimTerms||'Not specified'}}</p>
+        <p>{{record.document.agreedTerms}}</p>
+        <p>Seller initials ____________ &nbsp; Buyer initials ____________</p>
+        <footer class="standard-footer">Contract {{documentNumber(record,'sales-contract')}} · Annex A · 3 / 3</footer>
       </section>
     </div>
   } @else if (documentType() === 'commercial-invoice') {
@@ -324,20 +413,30 @@
 @if(record.lines){<ng-container [ngTemplateOutlet]="goods"></ng-container>} @else {
       <table class="pi-goods invoice-goods"><thead><tr><th>Description of Goods</th><th>HS Code</th><th>Origin</th><th>Quantity</th><th>Unit Price / MT</th><th>Amount</th></tr></thead><tbody><tr><td>{{ productDisplay(record) }}<br><small>Crop {{ record.snapshots.product.cropYear }} · {{ record.snapshots.packaging.description }}</small></td><td>{{ record.snapshots.product.hsCode }}</td><td>{{ record.snapshots.product.origin }}</td><td>{{ record.calculation.loading.totalNetMt | number:'1.2-6' }} MT</td><td>{{ unitPrice(record) | currency:record.input.quoteCurrency:'symbol':'1.2-2' }}</td><td>{{ totalValue(record) | currency:record.input.quoteCurrency:'symbol':'1.2-2' }}</td></tr></tbody><tfoot><tr><th colspan="5">TOTAL INVOICE VALUE ({{ record.input.quoteCurrency }})</th><th>{{ totalValue(record) | currency:record.input.quoteCurrency:'symbol':'1.2-2' }}</th></tr></tfoot></table>
 }
-      <div class="pi-grid shipment-grid"><div><h3>Shipping particulars</h3><p>{{ record.document.transportMode }} {{ record.snapshots.logistics.shippingLine }} · Shipment date {{ record.document.shipmentDate || "TBC" }}</p><p><b>Incoterm:</b> {{ incotermText(record) }}</p><p><b>POL / POD:</b> {{ record.snapshots.logistics.portOfLoading }} / {{ record.snapshots.logistics.portOfDischarge }}</p><p><b>Vessel / Voyage:</b> {{ record.document.vesselName || 'TBC' }} / {{ record.document.voyageNumber || 'TBC' }}</p><p><b>Bill of Lading:</b> {{ record.document.billOfLadingNumber || 'TBC' }}</p><p><b>Container / Seal:</b> {{ record.document.containerNumbers || 'TBC' }} / {{ record.document.sealNumber || 'TBC' }}</p></div><div><h3>Payment and bank</h3><p><b>Payment:</b> {{ record.input.paymentTerms }}</p><p><b>Beneficiary:</b> {{ record.snapshots.company.legalName }}</p><p><b>Bank:</b> {{ record.snapshots.company.bankName || 'As advised in verified bank instructions' }}</p><p><b>IBAN:</b> {{ record.snapshots.company.accountIban || 'N/A' }}</p><p><b>SWIFT:</b> {{ record.snapshots.company.swiftCode || 'N/A' }}</p></div></div>
+      <div class="export-info">@if(shipmentId){Shipment {{shipment()?.serial}} · }Quotation Rev {{record.document.revisionNo}}
+        @if(record.document.proformaInvoiceStatus==='Final'){ · PI {{documentNumber(record,'proforma')}} / {{record.document.proformaInvoiceDate}}}
+        @if(record.document.salesContractStatus==='Final'){ · Contract {{documentNumber(record,'sales-contract')}} / {{record.document.salesContractDate}}}
+        · Marks {{record.document.shippingMarks||'To confirm'}}</div>
+      <ng-container [ngTemplateOutlet]="cargo"></ng-container>
+      <ng-container [ngTemplateOutlet]="payments"></ng-container>
+      <ng-container [ngTemplateOutlet]="containers"></ng-container>
+      <div class="pi-grid shipment-grid"><div><h3>Shipping particulars</h3><p>{{ record.document.transportMode }} {{ record.document.actualCarrier || record.snapshots.logistics.shippingLine }} · Shipment date {{ record.document.shipmentDate || "TBC" }}</p><p><b>Incoterm:</b> {{ incotermText(record) }}</p><p><b>POL / POD:</b> {{ record.snapshots.logistics.portOfLoading }} / {{ record.snapshots.logistics.portOfDischarge }}</p><p><b>Vessel / Voyage:</b> {{ record.document.vesselName || 'TBC' }} / {{ record.document.voyageNumber || 'TBC' }}</p><p><b>Bill of Lading:</b> {{ record.document.billOfLadingNumber || 'TBC' }}</p><p><b>Container / Seal:</b> {{ record.document.containerNumbers || 'TBC' }} / {{ record.document.sealNumber || 'TBC' }}</p></div><div><h3>Payment and bank</h3><p><b>Payment:</b> {{ record.input.paymentTerms }}</p><p><b>Beneficiary:</b> {{ record.snapshots.company.legalName }}</p><p><b>Bank:</b> {{ record.snapshots.company.bankName || 'As advised in verified bank instructions' }}</p><p>{{record.snapshots.company.bankBranch}} {{record.snapshots.company.bankAddress}}</p><p><b>IBAN:</b> {{ record.snapshots.company.accountIban || 'N/A' }}</p><p><b>SWIFT:</b> {{ record.snapshots.company.swiftCode || 'N/A' }}</p></div></div>
       <div class="document-declaration"><p>We certify that the particulars in this Commercial Invoice are true and correct and that the goods originate as stated above.</p><div><span>For {{ record.snapshots.company.legalName }}</span>@if (signed()) { <img class="signed-image" [src]="record.snapshots.company.signatureImage" alt="Authorized signature"> }<strong>{{ record.snapshots.company.authorizedSignatory }}</strong><small>Authorized Signatory</small></div></div>
     </article>
   } @else {
     <article [class.draft-copy]="documentStatus(record) === 'Draft'" [class.blocked-copy]="validationErrors().length > 0" class="proforma-page business-page packing-page">
       <header class="proforma-header"><img [src]="record.snapshots.company.logoImage || 'assets/avena-logo.png'" alt="Avena Agro Foods logo"><div><h1>{{ record.snapshots.company.legalName }}</h1><p>{{ record.snapshots.company.address }}</p><small>{{ record.snapshots.company.email }} · {{ record.snapshots.company.phone }}</small></div><div class="proforma-title"><h2>PACKING LIST</h2><strong>{{ documentNumber(record, 'packing-list') }}</strong><span class="status-stamp">{{ documentStatus(record, 'packing-list') }}</span></div></header>
-      <section class="proforma-meta"><div><span>Buyer</span><strong>{{ record.snapshots.buyer.companyName }}</strong><span>Consignee</span><p>{{ consignee(record) }}</p><span>Notify party</span><p>{{ record.document.notifyParty || 'Same as consignee' }}</p></div><div><p><span>Packing List date</span><strong>{{ documentDate(record, 'packing-list') | date:'dd MMMM yyyy' }}</strong></p><p><span>Commercial Invoice</span><strong>{{ documentNumber(record, 'commercial-invoice') }}</strong></p><p><span>Buyer PO</span><strong>{{ record.document.purchaseOrderRef || 'N/A' }}</strong></p></div></section>
-      <h3 class="business-section-title">SHIPMENT REFERENCES</h3>
-      <table class="standard-table packing-reference"><tbody><tr><th>Mode / Carrier</th><td>{{ record.document.transportMode || "TBC" }} / {{ record.snapshots.logistics.shippingLine || "TBC" }}</td><th>Shipment date</th><td>{{ record.document.shipmentDate || "TBC" }}</td></tr><tr><th>Bill of Lading</th><td>{{ record.document.billOfLadingNumber || 'TBC' }}</td><th>Vessel / Voyage</th><td>{{ record.document.vesselName || 'TBC' }} / {{ record.document.voyageNumber || 'TBC' }}</td></tr><tr><th>POL / POD</th><td>{{ record.snapshots.logistics.portOfLoading }} / {{ record.snapshots.logistics.portOfDischarge }}</td><th>ETD / ETA</th><td>{{ record.document.etd || 'TBC' }} / {{ record.document.eta || 'TBC' }}</td></tr><tr><th>Container No(s).</th><td>{{ record.document.containerNumbers || 'TBC' }}</td><th>Seal No.</th><td>{{ record.document.sealNumber || 'TBC' }}</td></tr></tbody></table>
+      <section class="proforma-meta"><div><span>Buyer</span><strong>{{ record.snapshots.buyer.companyName }}</strong><span>Consignee</span><p>{{ consignee(record) }}</p><span>Notify party</span><p>{{ record.document.notifyParty || 'Same as consignee' }}</p></div><div><p><span>Packing List date</span><strong>{{ documentDate(record, 'packing-list') | date:'dd MMMM yyyy' }}</strong></p><p><span>Commercial Invoice</span><strong>{{ documentNumber(record, 'commercial-invoice') }} · {{record.document.commercialInvoiceDate}}</strong></p><p><span>Buyer PO</span><strong>{{ record.document.purchaseOrderRef || 'N/A' }}</strong></p></div></section>
+      <h3 class="business-section-title">SHIPMENT REFERENCES @if(shipmentId){ · Shipment {{shipment()?.serial}}}</h3>
+      <table class="standard-table packing-reference"><tbody><tr><th>Mode / Carrier</th><td>{{ record.document.transportMode || "TBC" }} / {{ record.document.actualCarrier || record.snapshots.logistics.shippingLine || "TBC" }}</td><th>Shipment date</th><td>{{ record.document.shipmentDate || "TBC" }}</td></tr><tr><th>Bill of Lading</th><td>{{ record.document.billOfLadingNumber || 'TBC' }}</td><th>Vessel / Voyage</th><td>{{ record.document.vesselName || 'TBC' }} / {{ record.document.voyageNumber || 'TBC' }}</td></tr><tr><th>POL / POD</th><td>{{ record.snapshots.logistics.portOfLoading }} / {{ record.snapshots.logistics.portOfDischarge }}</td><th>ETD / ETA</th><td>{{ record.document.etd || 'TBC' }} / {{ record.document.eta || 'TBC' }}</td></tr><tr><th>Container No(s).</th><td>{{ record.document.containerNumbers || 'TBC' }}</td><th>Seal No.</th><td>{{ record.document.sealNumber || 'TBC' }}</td></tr></tbody></table>
+      <ng-container [ngTemplateOutlet]="cargo"></ng-container>
+      <ng-container [ngTemplateOutlet]="containers"></ng-container>
+      @if(record.document.salesContractStatus==='Final'){<p>Contract {{documentNumber(record,'sales-contract')}}</p>}
       <h3 class="business-section-title">PACKING AND WEIGHT SCHEDULE</h3>
-      <table class="pi-goods packing-goods"><thead><tr><th>Marks / Description</th><th>Package Type</th><th>No. of Packages</th><th>Net Weight</th><th>Tare Weight</th><th>Gross Weight</th></tr></thead><tbody>@for(item of lineRecords(record);track $index){<tr><td>{{ item.document.shippingMarks || "Marks to confirm" }}<br>{{ productDisplay(item) }}<br><small>{{ item.snapshots.packaging.description }} · {{item.calculation.loading.totalBags}} × {{item.snapshots.packaging.retailBagKg}} kg</small></td><td>{{ packageType(item) }}</td><td>{{ packageCount(item) | number:'1.0-0' }}</td><td>{{ item.calculation.loading.totalNetKg | number:'1.0-2' }} kg</td><td>{{ tareWeight(item) | number:'1.0-2' }} kg</td><td>{{ grossWeight(item) | number:'1.0-2' }} kg</td></tr>}</tbody></table>
-      <table class="standard-table package-breakdown"><tbody><tr><th>Total Retail Bags</th><td>{{ record.calculation.loading.totalBags | number:'1.0-0' }}</td><th>Total Cartons</th><td>{{ record.calculation.loading.totalCartons | number:'1.0-0' }}</td></tr><tr><th>Total Master Bags</th><td>{{ record.calculation.loading.totalMasterBags | number:'1.0-0' }}</td><th>Bag Net Weight</th><td>{{record.lines?'See lines':record.snapshots.packaging.retailBagKg+' kg'}}</td></tr><tr><th>Package Dimensions</th><td>{{ record.lines?'Per packaging specification':packageDimensions(record) }}</td><th>Total Cargo Volume</th><td>{{ record.calculation.loading.cargoVolumePerContainerCbm * record.input.containers | number:'1.0-2' }} CBM</td></tr><tr><th>Stuffing Place / Date</th><td>{{ record.document.containerStuffing }} / {{ record.document.stuffingDate || 'TBC' }}</td><th>Verified Gross Mass</th><td>{{ record.document.verifiedGrossMassKg ? (record.document.verifiedGrossMassKg | number:'1.0-2') + ' kg' : 'TBC' }}</td></tr></tbody></table>
-      <div class="weight-summary"><div><span>NET WEIGHT</span><strong>{{ record.calculation.loading.totalNetKg | number:'1.0-2' }} kg</strong></div><div><span>TARE WEIGHT</span><strong>{{ tareWeight(record) | number:'1.0-2' }} kg</strong></div><div><span>GROSS WEIGHT</span><strong>{{ grossWeight(record) | number:'1.0-2' }} kg</strong></div></div>
-      <div class="document-declaration"><p>We certify that this Packing List accurately states the package count and calculated cargo weights for the shipment described above. Actual VGM remains subject to verified weighing.</p><div><span>For {{ record.snapshots.company.legalName }}</span>@if (signed()) { <img class="signed-image" [src]="record.snapshots.company.signatureImage" alt="Authorized signature"> }<strong>{{ record.snapshots.company.authorizedSignatory }}</strong><small>Authorized Signatory</small></div></div>
+      <table class="pi-goods packing-goods"><thead><tr><th>Marks / Description</th><th>Package Type</th><th>No. of Packages</th><th>Net Weight</th>@if(!allocation(record).rows.length){<th>Est. tare</th><th>Est. gross</th>}</tr></thead><tbody>@for(item of lineRecords(record);track $index){<tr><td>{{ item.document.shippingMarks || "Marks to confirm" }}<br>{{ productDisplay(item) }} · HS {{item.snapshots.product.hsCode}} · {{item.snapshots.product.origin}}<br><small>{{packageDimensions(item)}} · {{ item.snapshots.packaging.description }} · {{item.calculation.loading.totalBags}} × {{item.snapshots.packaging.retailBagKg}} kg</small></td><td>{{ packageType(item) }}</td><td>{{ packageCount(item) | number:'1.0-0' }}</td><td>{{ item.calculation.loading.totalNetKg | number:'1.0-2' }} kg</td>@if(!allocation(record).rows.length){<td>{{ tareWeight(item) | number:'1.0-2' }} kg</td><td>{{ (item.calculation.loading.totalNetKg+tareWeight(item)) | number:'1.0-2' }} kg</td>}</tr>}</tbody></table>
+      <table class="standard-table package-breakdown"><tbody><tr><th>Total Retail Bags</th><td>{{ record.calculation.loading.totalBags | number:'1.0-0' }}</td><th>Total Cartons</th><td>{{ record.calculation.loading.totalCartons | number:'1.0-0' }}</td></tr><tr><th>Total Master Bags</th><td>{{ record.calculation.loading.totalMasterBags | number:'1.0-0' }}</td><th>Bag Net Weight</th><td>{{record.lines?'See lines':record.snapshots.packaging.retailBagKg+' kg'}}</td></tr><tr><th>Package Dimensions</th><td>{{ record.lines?'Per packaging specification':packageDimensions(record) }}</td><th>Total Cargo Volume</th><td>{{ record.calculation.loading.cargoVolumePerContainerCbm * record.input.containers | number:'1.0-2' }} CBM</td></tr><tr><th>Stuffing Place / Date</th><td>{{ record.document.containerStuffing }} / {{ record.document.stuffingDate || 'Not recorded' }}</td><th>Verified Gross Mass</th><td>{{ record.document.verifiedGrossMassKg ? (record.document.verifiedGrossMassKg | number:'1.0-2') + ' kg' : 'Not recorded' }}</td></tr></tbody></table>
+      <div class="weight-summary"><div><span>NET WEIGHT</span><strong>{{ record.calculation.loading.totalNetKg | number:'1.0-2' }} kg</strong></div><div><span>PACKAGING TARE</span><strong>{{ (grossWeight(record)-record.calculation.loading.totalNetKg) | number:'1.0-2' }} kg</strong></div><div><span>{{allocation(record).rows.length&&!allocation(record).error?'MEASURED':'ESTIMATED'}} GROSS</span><strong>{{ grossWeight(record) | number:'1.0-2' }} kg</strong></div></div>
+      <div class="document-declaration"><p>We certify that this Packing List accurately states the package count and cargo weights on the basis stated for the shipment described above. Actual VGM remains subject to verified weighing.</p><div><span>For {{ record.snapshots.company.legalName }}</span>@if (signed()) { <img class="signed-image" [src]="record.snapshots.company.signatureImage" alt="Authorized signature"> }<strong>{{ record.snapshots.company.authorizedSignatory }}</strong><small>Authorized Signatory</small></div></div>
     </article>
   }
 } @else {

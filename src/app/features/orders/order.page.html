@@ -4,16 +4,17 @@
       <div><a routerLink="/orders">← Orders &amp; shipments</a><h1>{{ order.number }}</h1>
         <p>{{ q.snapshots.buyer.companyName }} · {{ lineSummary(q) }} · {{ q.input.tradeTerm }} · {{ q.snapshots.logistics.portOfLoading }} → {{ q.snapshots.logistics.portOfDischarge }}</p></div>
       <div class="actions">
-        <a class="button primary" [routerLink]="['/orders',q.id,'costing']">Actual costing</a>
+        <a class="button primary" [routerLink]="['/orders',q.id,'buyer-po']">Buyer PO &amp; confirmation</a>
+        <a class="button" [routerLink]="['/orders',q.id,'costing']">Actual costing</a>
         <a class="button" [routerLink]="['/quotes',q.id,'print']">View quotation &amp; documents</a>
       </div>
     </header>
     <fieldset [disabled]="busy()" class="grid">
       <section class="card">
-        <div class="card-header"><h2>Order details</h2><span class="badge">{{ summary.status }}</span>
+        <div class="card-header"><h2>Order details</h2><span class="badge">{{ summary.status==='Confirmed' && order.po && !order.po.confirmed ? 'Pending confirmation' : summary.status }}</span>
           @if(summary.late){<span class="badge danger">Overdue</span>}</div>
         <div class="card-body form-grid">
-          <label class="field">Buyer PO<input [(ngModel)]="reference"></label>
+          <label class="field">Buyer PO<input [readonly]="!!order.po" [(ngModel)]="reference"><small>{{poStatus(q)}}</small></label>
           <label class="field">Production stage<select [(ngModel)]="draft.stage">
             @for(stage of stages;track stage){<option>{{ stage }}</option>}</select></label>
           <label class="field">Delivery target<input type="date" [(ngModel)]="draft.due"></label>
@@ -46,12 +47,30 @@
             }
             @for(f of fields;track f[0]){<label class="field">{{ f[1] }}<input [(ngModel)]="s[f[0]]"></label>}
             @for(f of dates;track f[0]){<label class="field">{{ f[1] }}<input type="date" [(ngModel)]="s[f[0]]" [attr.max]="$index>=2 ? today : null"></label>}
+            <details class="field full shipment-extra"><summary>Transport, marks, stuffing and notes</summary><div class="form-grid">
             <label class="field">Transport mode<input [(ngModel)]="s.mode"></label>
             <label class="field">Shipping marks<input [(ngModel)]="s.marks"></label>
             <label class="field">Stuffing date<input type="date" [(ngModel)]="s.stuffing"></label>
             <label class="field">Verified gross mass (kg)<input type="number" min="0" step="any" [(ngModel)]="s.vgm"></label>
+            @if(q.input.paymentMethod==='split'||q.input.paymentMethod.includes('lc')){
+              <label class="field">LC number<input [(ngModel)]="s.creditNumber" [placeholder]="q.order.po?.lcRef||q.document.creditNumber||''"></label>
+              <label class="field">LC issue date<input type="date" [(ngModel)]="s.creditDate"></label>
+              <label class="field">Issuing bank<input [(ngModel)]="s.issuingBank"></label>
+            }
+            <small class="field full">Optional amounts in invoice currency for this shipment only.</small>
+            <label class="field">Included freight<input inputmode="decimal" [(ngModel)]="s.invoiceFreight"></label>
+<label class="field">Included insurance<input inputmode="decimal" [(ngModel)]="s.invoiceInsurance"></label>
+<label class="field">Advance applied to this invoice<input inputmode="decimal" [(ngModel)]="s.invoiceAdvance"></label>
+            <label class="field full">Container allocation<textarea [(ngModel)]="s.containerPlan"></textarea><small>One row per container in order. Enter container, seal, outer packages, net kg, measured gross cargo kg separated by commas.</small></label>
+            <label class="field full">Lot, brand, production and expiry by product<textarea [(ngModel)]="s.lotDetails"></textarea></label>
             <label class="field full">Shipment notes<textarea [(ngModel)]="s.notes"></textarea></label>
+            </div></details>
             <div class="field full">
+              <details class="shipment-extra"><summary>External documents · {{s.checklist?.length||0}} received</summary>
+                <p>Tick only documents received. Confirm country, buyer and bank requirements separately.</p>
+                <div class="form-grid">@for(name of documents;track name){
+                  <label><input type="checkbox" style="width:auto" [checked]="s.checklist?.includes(name)" (change)="markDocument(s,name,$any($event.target).checked)"> {{name}}</label>
+                }</div></details>
               <b>Shipment documents · {{ s.quantity }} MT</b>
               @if(dirty || busy()){<small>Save order changes to open documents.</small>}
               @else {

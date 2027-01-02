@@ -1,0 +1,117 @@
+@if(q;as record){
+ @if(record.order;as order){
+  @let money=requirements(record);
+  @let currency=record.input.quoteCurrency;
+  <header class="page-heading no-print">
+    <div><a [routerLink]="['/orders',id]">← {{order.number}}</a><h1>Buyer PO &amp; confirmation</h1>
+      <p>{{record.snapshots.buyer.companyName}} · {{status(record)}}</p></div>
+    <div class="actions">
+      <a class="button" [routerLink]="['/quotes',id,'print']" [queryParams]="{document:'proforma'}">Proforma invoice</a>
+      <a class="button" [routerLink]="['/quotes',id,'print']" [queryParams]="{document:'sales-contract'}">Sales Contract</a>
+      @if(p.confirmed && !cancelled){<button class="button primary" (click)="print()">Print confirmation / PDF</button>}
+    </div>
+  </header>
+  <div class="grid" (input)="changed()" (change)="changed()">
+    <section class="card no-print">
+      <div class="card-header"><h2>1 · Buyer purchase order</h2><span class="badge">{{p.confirmed?'Verified':'Pending review'}}</span></div>
+      <fieldset class="card-body form-grid" [disabled]="locked || !!p.confirmed">
+        <label class="field">Buyer PO number<input [(ngModel)]="reference" (ngModelChange)="resetChecks()" maxlength="120"></label>
+        <label class="field">PO date<input type="date" [max]="today" [(ngModel)]="p.date" (ngModelChange)="resetChecks()"></label>
+        @if(!p.confirmed){
+          <label class="field full">Original buyer PO · optional PDF, JPEG or PNG up to 5 MB
+            <input type="file" accept=".pdf,.jpg,.jpeg,.png" #source (change)="attach(source)">
+          </label>
+          <small class="field full">Changing the PO number, date or file resets the verification checklist.</small>
+          @if(p.attachment){<button class="button compact" (click)="p.attachment=undefined;resetChecks()">Remove attachment</button>}
+        }
+      </fieldset>
+      @if(p.attachment;as file){<div class="attachment"><button class="button compact" (click)="download()">Download original PO</button> {{file.name}}</div>}
+    </section>
+    <article class="card confirmation" [class.no-print]="!p.confirmed || cancelled">
+      @let issued=order.confirmationCopy??record;
+      @let issuedMoney=requirements(issued);
+      <div class="letter"><div><strong>{{issued.snapshots.company.legalName}}</strong><p>{{issued.snapshots.company.address}}</p>
+        <p>{{issued.snapshots.company.email}} · {{issued.snapshots.company.phone}}</p></div>
+        <div><h2>Sales Order Confirmation</h2><b>{{order.number}}</b>
+        <p>{{cancelled?'Cancelled':p.confirmed?(p.confirmed|date:'dd MMM yyyy'):'Draft · for review'}}</p></div></div>
+      <div class="parties"><div><small>Buyer</small><b>{{issued.snapshots.buyer.companyName}}</b>
+        <p>{{issued.snapshots.buyer.address}} {{issued.snapshots.buyer.city}} {{issued.snapshots.buyer.country}}</p></div>
+        <div><p>Buyer PO <b>{{reference || 'Pending'}}</b> · {{p.date|date:'dd MMM yyyy'}}</p>
+          <p>Quotation {{issued.quoteNumber}} · Rev {{issued.document.revisionNo}}</p>
+          <p>Proforma invoice {{number(issued,'proforma')}}</p>@if(issued.document.salesContractStatus==='Final'){<p>Sales contract {{number(issued,'sales-contract')}}</p>}</div></div>
+      @if(p.confirmed && !cancelled){<p>We confirm the following order under the terms of the referenced quotation and agreed amendments.</p>}
+      <div class="table-wrap"><table><thead><tr><th>Product &amp; packing</th><th>Net MT</th><th>{{issued.input.quoteCurrency}} / MT</th><th>Total {{issued.input.quoteCurrency}}</th></tr></thead>
+        <tbody>@for(line of lines(issued);track $index){
+          <tr><td><b>{{line.snapshots.product.variety}} {{line.snapshots.product.process}}</b><br>{{line.snapshots.packaging.retailBagKg}} kg · {{line.snapshots.packaging.description}}</td>
+            <td>{{line.calculation.loading.totalNetMt|number:'1.0-6'}}</td>
+            <td>{{line.calculation.quotedPriceUsdPerMt*issuedMoney.rate|number:'1.2-4'}}</td>
+            <td>{{line.calculation.invoiceTotalUsd*issuedMoney.rate|number:'1.2-2'}}</td></tr>
+        }</tbody>
+        <tfoot><tr><th>Order total</th><th>{{issued.calculation.loading.totalNetMt|number:'1.0-6'}}</th><th>{{issued.input.quoteCurrency}}</th><th>{{issuedMoney.total|number:'1.2-2'}}</th></tr></tfoot>
+      </table></div>
+      <p><b>Delivery</b> · {{issued.input.tradeTerm==='CNF'?'CFR':issued.input.tradeTerm}} {{issued.document.incotermNamedPlace}} {{issued.input.tradeTerm==='LOCAL'?'':'· Incoterms® 2020'}}</p>
+      @if(issued.input.tradeTerm!=='LOCAL' && issued.snapshots.logistics.portOfDischarge && !issued.snapshots.logistics.portOfDischarge.includes('[')){
+        <p><b>Port of discharge</b> · {{issued.snapshots.logistics.portOfDischarge}}</p>
+      }
+      <p><b>Shipment</b> · {{issued.input.shipmentDays}} days · {{issued.document.shipmentCommencement}} · Partial shipments {{issued.document.partialShipment}}</p>
+      <p><b>Payment</b> · {{issued.input.paymentTerms}}</p>
+      @for(row of parts(issued,issuedMoney.total);track $index){
+        <p>{{row.percent}}% {{row.label}} · {{issued.input.quoteCurrency}} {{row.amount|number:'1.2-2'}}</p>
+      }
+      @if(issued.document.deliveryDeadline){<p>Agreed delivery deadline · {{issued.document.deliveryDeadline|date:'dd MMM yyyy'}}</p>}
+      <p>Specifications and packing per quotation {{issued.quoteNumber}} Rev {{issued.document.revisionNo}}, Annex A.</p>
+      @if(issued.document.agreedTerms){<p style="white-space:pre-line">{{issued.document.agreedTerms}}</p>}
+      <div class="signatures"><div>For {{issued.snapshots.company.legalName}}<br>{{issued.snapshots.company.authorizedSignatory}}</div><div>Buyer acknowledgement · signature and date</div></div>
+    </article>
+    <section class="card no-print">
+      <div class="card-header"><h2>2 · Verify against the quotation and PI</h2></div>
+      <fieldset class="card-body form-grid" [disabled]="locked || !!p.confirmed">
+        @for(check of checks;track check;let i=$index){<label class="check"><input type="checkbox" [(ngModel)]="p.checked[i]">{{check}}</label>}
+        <label class="field">Discrepancy<textarea [(ngModel)]="p.discrepancy" placeholder="Describe any difference"></textarea></label>
+        <label class="field">Resolution or written agreement<textarea [(ngModel)]="p.resolution" placeholder="Record what was corrected and when"></textarea></label>
+        <small class="field full">For changed commercial terms, obtain a corrected PO or use a revised quotation. These internal notes do not amend the confirmation.</small>
+      </fieldset>
+    </section>
+    <section class="card no-print">
+      <div class="card-header"><h2>3 · Payment and production release</h2>
+       @if(p.released){<span class="badge success">Approved {{p.released|date}}</span>}</div>
+      <fieldset class="card-body form-grid" [disabled]="locked">
+        @if(money.upfront>0){
+          <h3 class="field full">Advance · {{money.upfront}}% · {{currency}} {{money.advance|number:'1.2-2'}}</h3>
+          <label class="field">Advance received ({{currency}})<input type="number" min="0" step="0.01" [(ngModel)]="p.advanceReceived"></label>
+          <label class="field">Receipt date<input type="date" [max]="today" [(ngModel)]="p.received"></label>
+          <label class="field full">Bank reference<input [(ngModel)]="p.bankRef"></label>
+        }
+        @if(money.credit>0){
+          <h3 class="field full">Letter of credit · {{money.credit}}% · {{currency}} {{money.lc|number:'1.2-2'}}</h3>
+          <label class="field full">LC number<input [(ngModel)]="p.lcRef"></label>
+          <label class="field">Latest shipment date<input type="date" [(ngModel)]="p.latest"></label>
+          <label class="field">LC expiry<input type="date" [(ngModel)]="p.expiry"></label>
+          @for(check of lcChecks;track check;let i=$index){<label class="check"><input type="checkbox" [(ngModel)]="p.lcChecks[i]">{{check}}</label>}
+        }
+        <label class="field full">Production approved by<input [(ngModel)]="p.approver" placeholder="Authorized person’s name"></label>
+        <label class="check field full"><input type="checkbox" [(ngModel)]="p.termsVerified">I verified all agreed payment prerequisites for production.</label>
+        <small class="field full">Manual verification only. No bank connection or accounting entry is made.</small>
+      </fieldset>
+    </section>
+    <section class="card card-body no-print"><h2>Order timeline</h2>
+      @for(event of order.tracking?.history;track $index){<p><small>{{event.at|date:'medium'}}</small> · {{event.text}}</p>}
+      <p><small>{{order.createdAt|date:'medium'}}</small> · Converted from {{record.quoteNumber}}</p>
+    </section>
+    <footer class="actions no-print">
+      @if(error()){<span role="alert" class="notice danger">{{error()}}</span>}
+      @else {
+        @if(notice()){<span role="status" class="badge success">{{notice()}}</span>}
+        @if(issue){<small>{{issue}}</small>}
+      }
+      @if(!cancelled && !p.released){
+        <button class="button" [disabled]="busy()||!dirty" (click)="reset()">Discard changes</button>
+        <button class="button" [disabled]="busy()||(!dirty && !!order.po)" (click)="save('save')">Save buyer PO</button>
+        @if(!p.confirmed){<button class="button primary" [disabled]="busy()||!!issue" (click)="save('issue')">Issue confirmation</button>}
+        @else{<button class="button primary" [disabled]="busy()||!!issue" (click)="save('release')">Release production</button>}
+      } @else {<a class="button" [routerLink]="['/orders',id]">Return to order</a>}
+    </footer>
+  </div>
+ }
+}
+@if(!q?.order){<a routerLink="/orders">Order not found · Return to orders</a>}

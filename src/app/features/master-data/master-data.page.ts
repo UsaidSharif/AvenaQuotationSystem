@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, HostListener, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import {
   Buyer, CommissionAgent, LogisticsRate, PackagingOption, Product, SupplierPrice,
@@ -14,6 +14,32 @@ import { todayIso } from '../../shared/utils/ids';
 })
 export class MasterDataPage {
   readonly store = inject(AppStoreService);
+  // Keep incomplete edits separate from every record included in a file write.
+  readonly rows = {
+    product: structuredClone(this.store.products()),
+    supplier: structuredClone(this.store.supplierPrices()),
+    packaging: structuredClone(this.store.packaging()),
+    logistics: structuredClone(this.store.logistics()),
+    agent: structuredClone(this.store.agents()),
+    buyer: structuredClone(this.store.buyers()),
+  };
+  private readonly originals = new Map<object,string>(
+    Object.values(this.rows).flat().map(row => [row, JSON.stringify(row)] as const)
+  );
+  private readonly pending = new Set<object>();
+  get dirty() { return this.pending.size > 0; }
+  edited(row: object) {
+    if (this.originals.get(row) === JSON.stringify(row)) this.pending.delete(row);
+    else this.pending.add(row);
+    this.message.set('');
+  }
+  isPending(row: object) { return this.pending.has(row); }
+  canLeave() {
+    return !this.store.fileBusy() && (!this.dirty || confirm('Discard unsaved master data changes?'));
+  }
+  @HostListener('window:beforeunload', ['$event'])
+  warn(event: BeforeUnloadEvent) { if (this.dirty) event.preventDefault(); }
+
   readonly active = signal<'products'|'suppliers'|'packaging'|'logistics'|'agents'|'buyers'>('products');
   readonly message = signal('');
   readonly expanded = signal<Set<string>>(new Set());
@@ -38,7 +64,8 @@ export class MasterDataPage {
       referenceSample: 'N/A', cropYear: '', moqMt: 25, hsCode: '10063010', origin: 'Pakistan', notes: '',
       id: '', createdAt: '', updatedAt: '',
     });
-    await this.saved(this.store.saveProduct(item));
+    this.rows.product.unshift(item);
+    this.edited(item);
     this.expanded.update(current => new Set(current).add(item.id));
   }
 
@@ -48,7 +75,8 @@ export class MasterDataPage {
       processingPkrPerMt: 0, otherPkrPerMt: 0, validFrom: todayIso(), validTo: todayIso(), stockMt: 0, notes: '',
       id: '', createdAt: '', updatedAt: '',
     });
-    await this.store.saveSupplierPrice(item);
+    this.rows.supplier.unshift(item);
+    this.edited(item);
   }
 
   async addPackaging(): Promise<void> {
@@ -64,7 +92,8 @@ export class MasterDataPage {
       lengthCm: 0, widthCm: 0, heightCm: 0, volumeCbm: 0, supplier: '', validTo: todayIso(),
       id: '', createdAt: '', updatedAt: '',
     });
-    await this.saved(this.store.savePackaging(item));
+    this.rows.packaging.unshift(item);
+    this.edited(item);
     this.expanded.update(current => new Set(current).add(item.id));
   }
 
@@ -81,7 +110,8 @@ export class MasterDataPage {
       shippingLine: '', forwarder: '', transitDays: 0, freeDays: 0, validTo: todayIso(),
       id: '', createdAt: '', updatedAt: '',
     });
-    await this.saved(this.store.saveLogistics(item));
+    this.rows.logistics.unshift(item);
+    this.edited(item);
     this.expanded.update(current => new Set(current).add(item.id));
   }
 
@@ -90,7 +120,8 @@ export class MasterDataPage {
       code: 'NEW', name: '', method: 'none', rate: 0, territory: '', paymentTiming: 'After buyer payment', notes: '',
       id: '', createdAt: '', updatedAt: '',
     });
-    await this.saved(this.store.saveAgent(item));
+    this.rows.agent.unshift(item);
+    this.edited(item);
   }
 
   async addBuyer(): Promise<void> {
@@ -98,15 +129,18 @@ export class MasterDataPage {
       companyName: '', contactPerson: '', country: '', city: '', email: '', phone: '', address: '', notes: '',
       id: '', createdAt: '', updatedAt: '',
     });
-    await this.saved(this.store.saveBuyer(item));
+    this.rows.buyer.unshift(item);
+    this.edited(item);
     this.expanded.update(current => new Set(current).add(item.id));
   }
 
-  async saved(action: Promise<void>): Promise<void> {
+  async saved(row: object, action: Promise<void>): Promise<void> {
     this.error.set('');
     try {
       await action;
-      this.message.set('Saved successfully.');
+      this.originals.set(row, JSON.stringify(row));
+      this.pending.delete(row);
+      this.message.set(this.dirty ? 'Record saved. Other edits are still unsaved.' : 'Record saved.');
       setTimeout(() => this.message.set(''), 1800);
     } catch (error: unknown) {
       this.error.set(error instanceof Error ? error.message : 'Unable to save this record.');
@@ -114,7 +148,16 @@ export class MasterDataPage {
   }
 
   async remove(kind: 'product'|'supplier'|'packaging'|'logistics'|'agent'|'buyer', id: string): Promise<void> {
-    if (!confirm('Delete this record?')) return;
+    const list: {id: string}[] = this.rows[kind];
+    const index = list.findIndex(row => row.id === id);
+    if (index < 0 || this.store.fileBusy() || !confirm('Delete this record?')) return;
+    const row = list[index];
+    if (!this.originals.has(row)) {
+      list.splice(index,1);
+      this.pending.delete(row);
+      this.error.set('');
+      return;
+    }
     this.error.set('');
     try {
       if (kind === 'product') await this.store.deleteProduct(id);
@@ -123,8 +166,12 @@ export class MasterDataPage {
       else if (kind === 'logistics') await this.store.deleteLogistics(id);
       else if (kind === 'agent') await this.store.deleteAgent(id);
       else await this.store.deleteBuyer(id);
+      list.splice(index,1);
+      this.originals.delete(row);
+      this.pending.delete(row);
     } catch (error: unknown) {
       this.error.set(error instanceof Error ? error.message : 'Unable to delete this record.');
     }
   }
+  readonly copy = <T>(value: T) => structuredClone(value);
 }

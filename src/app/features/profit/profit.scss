@@ -14,6 +14,11 @@ small{color:#526a62}
 .numbers .loss {background:#8e2118}
 .bad {color:var(--danger);font-weight:700}
 .expense {border-bottom:1px solid var(--line)}
+.reconciliation{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:14px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.reconciliation>div,.review{display:grid;gap:6px}
+.review{gap:12px}
+.review p{line-height:1.5}
+.review .notice p{margin:6px 0}
 td:not(:first-child),th:not(:first-child){text-align:right;white-space:nowrap}
 th:first-child,td:first-child{min-width:156px;text-align:left}
 .profits a {color:var(--green);font-weight:750;text-decoration:underline}

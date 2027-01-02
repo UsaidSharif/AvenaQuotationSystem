@@ -5,12 +5,14 @@ import { lineSummary } from '../../core/services/mixed-quote';
 import { AppStoreService } from '../../core/services/app-store.service';
 import { localDay, orderSummary } from '../../core/services/order-tracking';
 
+import { poStatus } from '../../core/services/buyer-po';
 @Component({
   selector: 'app-orders',
   imports: [DatePipe, CurrencyPipe, RouterLink],
   templateUrl: './orders.page.html', styleUrl: './orders.scss'
 })
 export class OrdersPage {
+  readonly poStatus=poStatus;
   readonly lineSummary=lineSummary;
   readonly store = inject(AppStoreService);
   readonly today = signal(localDay());
@@ -33,6 +35,8 @@ export class OrdersPage {
   readonly groups = computed(() => {
     const rows = this.rows().filter(r => r.keys.includes(this.search().trim().toLowerCase()));
     return new Map([['All',rows],['Active',rows.filter(r=>!r.closed)],['Overdue',rows.filter(r=>r.late)],
+      ['PO review',rows.filter(r=>!r.closed && r.order.po && !r.order.po.confirmed)],
+      ['Awaiting release',rows.filter(r=>!r.closed && r.order.po?.confirmed && !r.order.po.released)],
       ['Delivered',rows.filter(r=>r.status==='Delivered')],['Cancelled',rows.filter(r=>r.status==='Cancelled')]]);
   });
   constructor() {

@@ -1,3 +1,7 @@
+import {classification,issueChecks} from '../../core/services/export-documents';
+import { correctionRecord, titles } from '../../core/services/final-edits';
+import type { PrintableDocumentType } from '../../core/models/domain.models';
+import { documentStatus } from '../../shared/utils/document-identifiers';
 import { CurrencyPipe, DecimalPipe } from '@angular/common';
 import { Allocation, QuoteLine } from '../../core/models/domain.models';
 import { mixedCost, mt } from '../../core/services/mixed-quote';
@@ -23,8 +27,8 @@ import { QuotationCalculatorService } from '../../core/services/quotation-calcul
 import { QuotationValidationService } from '../../core/services/quotation-validation.service';
 import { createDefaultQuotationDocument } from '../../core/data/quotation-document.defaults';
 import { createId, nowIso, todayIso } from '../../shared/utils/ids';
-import { paymentMethodLabel, paymentMethodOptions, splitError, splitWording } from '../../shared/utils/commercial-terms';
-import { deriveDocumentNumber, docFields, linkedTypes } from '../../shared/utils/document-identifiers';
+import { isLcPayment, paymentMethodLabel, paymentMethodOptions, splitError, splitWording } from '../../shared/utils/commercial-terms';
+import { deriveDocumentNumber, documentNumber, docFields, linkedTypes } from '../../shared/utils/document-identifiers';
 
 @Component({
   imports: [FormsModule, ReactiveFormsModule, RouterLink, CurrencyPipe, DecimalPipe],
@@ -41,13 +45,36 @@ export class QuoteWizardPage implements OnInit {
   private readonly calculator = inject(QuotationCalculatorService);
   private readonly validator = inject(QuotationValidationService);
 
+  readonly requested=this.route.snapshot.queryParamMap.get('correct');
+  readonly shipment=this.route.snapshot.queryParamMap.get('shipment')??'';
+  target?:PrintableDocumentType;
+  original?:QuotationRecord;
+  readonly titles=titles;
+  private initialPricing='';
+  private withSaved<T extends {id:string}>(items:T[], saved:(T|undefined)[]){
+    if(!this.original)return items;
+    const map=new Map(items.map(item=>[item.id,item]));
+    for(const item of saved)if(item)map.set(item.id,item);
+    return Array.from(map.values());
+  }
+  readonly catalog={
+    products:()=>this.withSaved(this.store.products(),[this.original?.snapshots.product,...(this.original?.lines??[]).map(l=>l.product)]),
+    packaging:()=>this.withSaved(this.store.packaging(),[this.original?.snapshots.packaging,...(this.original?.lines??[]).map(l=>l.packaging)]),
+    supplierPrices:()=>this.withSaved(this.store.supplierPrices(),[this.original?.snapshots.supplier,...(this.original?.lines??[]).map(l=>l.supplier)]),
+    logistics:()=>this.withSaved(this.store.logistics(),[this.original?.snapshots.logistics]),
+    buyers:()=>this.withSaved(this.store.buyers(),[this.original?.snapshots.buyer]),
+    agents:()=>this.withSaved(this.store.agents(),[this.original?.snapshots.agent])
+  };
+  private pricingKey(){
+    return JSON.stringify([this.buildInput(),this.items,this.form.controls.allocation.value]);
+  }
   readonly step = signal(0);
   readonly calculation = signal<QuoteCalculation | null>(null);
   readonly saving = signal(false);
   readonly message = signal('');
   readonly paymentMethods = paymentMethodOptions;
   readonly steps = ['Buyer & terms', 'Product & packing', 'Shipment & freight', 'Profit & commission', 'Document controls', 'Review'];
-  quoteTitle(): string { return this.revisionSourceId ? 'Create Quotation Revision' : this.existingId ? 'Edit Quotation' : 'Create New Quotation'; }
+  quoteTitle(): string { return this.target?'Edit final · '+titles[this.target]:this.revisionSourceId ? 'Create Quotation Revision' : this.existingId ? 'Edit Quotation' : 'Create New Quotation'; }
 
   existingId = '';
   existingStatus: QuotationRecord['status'] = 'Draft';
@@ -156,6 +183,21 @@ export class QuoteWizardPage implements OnInit {
     shippingMarks: [''],
     transportMode: [''],
     shipmentDate: [''],
+    invoiceFreight:[''],invoiceInsurance:[''],invoiceAdvance:[''],deliveryDeadline:[''],
+    piValidity: [''],
+    poDate: [''],
+    importerId: [''],
+    destinationCountry: [''],
+    actualCarrier: [''],
+    lotDetails: [''],
+    containerPlan: [''],
+    creditNumber: [''],
+    creditDate: [''],
+    issuingBank: [''],
+    governingLaw: [''],
+    disputeTerms: [''],
+    claimTerms: [''],
+    agreedTerms: [''],
     vesselName: [''],
     voyageNumber: [''],
     containerNumbers: [''],
@@ -168,6 +210,7 @@ export class QuoteWizardPage implements OnInit {
     this.applyDefaultValues();
     this.refreshTerms();
     this.loadRequestedQuotation();
+    if(this.original)this.initialPricing=this.pricingKey();
     this.previousTerms = this.standardTerms();
 
     this.form.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
@@ -177,7 +220,7 @@ export class QuoteWizardPage implements OnInit {
       this.recalculate();
     });
     this.form.controls.productId.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(productId => {
-      const matches = this.store.supplierPrices().filter(item => item.productId === productId);
+      const matches = this.catalog.supplierPrices().filter(item => item.productId === productId);
       if (!matches.some(item => item.id === this.form.controls.supplierPriceId.value)) {
         this.form.controls.supplierPriceId.setValue(matches[0]?.id ?? '');
       }
@@ -300,12 +343,12 @@ export class QuoteWizardPage implements OnInit {
   private freshReferences(): void {
     for (const type of linkedTypes) {
       const [number,date,status] = docFields[type];
-      this.form.controls[number].setValue(deriveDocumentNumber(this.previewQuoteNumber(),type),{emitEvent:false});
+      this.form.controls[number].setValue(this.availableReference(type),{emitEvent:false});
       this.form.controls[date].setValue(todayIso(),{emitEvent:false});
       this.form.controls[status].setValue('Draft',{emitEvent:false});
     }
     this.form.patchValue({ purchaseOrderRef:'N/A', billOfLadingNumber:'', vesselName:'', voyageNumber:'',
-      containerNumbers:'', sealNumber:'', stuffingDate:'', shippingMarks:'', shipmentDate:'', transportMode:'', etd:'', eta:'', verifiedGrossMassKg:0 },{emitEvent:false});
+      containerNumbers:'', sealNumber:'', stuffingDate:'', shippingMarks:'', piValidity:'', invoiceFreight:'',invoiceInsurance:'',invoiceAdvance:'',deliveryDeadline:'', poDate:'', actualCarrier:'', containerPlan:'', lotDetails:'', creditNumber:'', creditDate:'', issuingBank:'', shipmentDate:'', transportMode:'', etd:'', eta:'', verifiedGrossMassKg:0 },{emitEvent:false});
   }
 
   readonly comparison = computed(() => {
@@ -328,14 +371,14 @@ export class QuoteWizardPage implements OnInit {
   }
 
   filteredSupplierPrices(): SupplierPrice[] {
-    return this.store.supplierPrices().filter(item => item.productId === this.form.controls.productId.value);
+    return this.catalog.supplierPrices().filter(item => item.productId === this.form.controls.productId.value);
   }
 
-  selectedProduct(): Product | undefined { return this.store.products().find(item => item.id === this.form.controls.productId.value); }
-  selectedSupplier(): SupplierPrice | undefined { return this.store.supplierPrices().find(item => item.id === this.form.controls.supplierPriceId.value); }
-  selectedPackaging(): PackagingOption | undefined { return this.store.packaging().find(item => item.id === this.form.controls.packagingId.value); }
-  selectedLogistics(): LogisticsRate | undefined { return this.store.logistics().find(item => item.id === this.form.controls.logisticsId.value); }
-  selectedAgent(): CommissionAgent | undefined { return this.store.agents().find(item => item.id === this.form.controls.agentId.value); }
+  selectedProduct(): Product | undefined { return this.catalog.products().find(item => item.id === this.form.controls.productId.value); }
+  selectedSupplier(): SupplierPrice | undefined { return this.catalog.supplierPrices().find(item => item.id === this.form.controls.supplierPriceId.value); }
+  selectedPackaging(): PackagingOption | undefined { return this.catalog.packaging().find(item => item.id === this.form.controls.packagingId.value); }
+  selectedLogistics(): LogisticsRate | undefined { return this.catalog.logistics().find(item => item.id === this.form.controls.logisticsId.value); }
+  selectedAgent(): CommissionAgent | undefined { return this.catalog.agents().find(item => item.id === this.form.controls.agentId.value); }
 
   selectedCostInclusions(): string[] {
     const term = this.form.controls.tradeTerm.value;
@@ -368,6 +411,18 @@ export class QuoteWizardPage implements OnInit {
   freightIncludesInsuranceInSelectedCost(): boolean {
     return ['CFR', 'CNF', 'CIF', 'DAP', 'DDP'].includes(this.form.controls.tradeTerm.value)
       && this.selectedLogistics()?.freightIncludesInsurance === true;
+  }
+
+  get hasCreditLetter(): boolean {
+    const method=this.form.controls.paymentMethod.value;
+    return method==='custom' || isLcPayment(method) ||
+      (method==='split' && this.parts.value.some(p=>isLcPayment(p.method)));
+  }
+
+  complement(value:number|null, other:'advancePercent'|'balancePercent') {
+    if(value==null || !Number.isFinite(value) || value<0 || value>100)return;
+    this.form.controls[other].setValue(Number((100-value).toFixed(6)),{emitEvent:false});
+    this.recalculate();
   }
 
   private applyPaymentMethod(method: PaymentMethod): void {
@@ -430,16 +485,19 @@ export class QuoteWizardPage implements OnInit {
     if (index === 5) {
       const record = this.buildRecord();
       if (!record) return;
-      this.finalIssues.set(this.validator.errors(record).map(issue => issue.message));
+      this.finalIssues.set([...new Set([...this.validator.errors(record,this.target??'quotation').map(issue => issue.message),
+        ...issueChecks(record,this.target??'quotation'),
+        ...linkedTypes.filter(t=>this.form.controls[docFields[t][2]].enabled&&record.document[docFields[t][2]]==='Final').flatMap(t=>issueChecks(record,t))])]);
     }
     this.step.set(index);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    requestAnimationFrame(()=>document.querySelector('.wizard-steps .active')?.scrollIntoView({block:'nearest',inline:'center'}));
+    window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
   readonly lines=signal<QuoteLine[]>([]);
   readonly lineError=signal('');
   get items(){return this.form.controls.items.value;}
-  suppliersFor(id:string){return this.store.supplierPrices().filter(x=>x.productId===id);}
+  suppliersFor(id:string){return this.catalog.supplierPrices().filter(x=>x.productId===id);}
   addLine(){
     const f=this.form.getRawValue();
     const rows=this.items.slice();
@@ -470,9 +528,9 @@ export class QuoteWizardPage implements OnInit {
     this.form.controls.items.setValue(rows.length===1?[]:rows);
   }
   private resolveItems(){
-    const rows=this.items.map(row=>({...row,product:this.store.products().find(x=>x.id===row.productId)!,
+    const rows=this.items.map(row=>({...row,product:this.catalog.products().find(x=>x.id===row.productId)!,
       supplier:this.suppliersFor(row.productId).find(x=>x.id===row.supplierPriceId)!,
-      packaging:this.store.packaging().find(x=>x.id===row.packagingId)!}));
+      packaging:this.catalog.packaging().find(x=>x.id===row.packagingId)!}));
     const basis=this.form.controls.allocation.value;
     for(const [i,r] of rows.entries()){
       const prefix='Line '+(i+1)+' · ';
@@ -492,6 +550,12 @@ export class QuoteWizardPage implements OnInit {
   }
 
   recalculate(): void {
+    if(this.original && this.initialPricing===this.pricingKey()){
+      this.lines.set(this.original.lines??[]);
+      this.lineError.set('');
+      this.calculation.set(this.original.calculation);
+      return;
+    }
     this.lines.set([]);
     this.lineError.set('');
     const rows=this.resolveItems();
@@ -568,7 +632,7 @@ export class QuoteWizardPage implements OnInit {
   }
 
   private buildRecord(): QuotationRecord | null {
-    const buyer = this.store.buyers().find(item => item.id === this.form.controls.buyerId.value);
+    const buyer = this.catalog.buyers().find(item => item.id === this.form.controls.buyerId.value);
     const product = this.selectedProduct();
     const supplier = this.selectedSupplier();
     const packaging = this.selectedPackaging();
@@ -598,7 +662,7 @@ export class QuoteWizardPage implements OnInit {
       snapshots: {
         buyer: structuredClone(buyer), product: structuredClone(product), supplier: structuredClone(supplier),
         packaging: structuredClone(packaging), logistics: structuredClone(logistics), agent: structuredClone(agent),
-        company: structuredClone(this.store.company()),
+        company: structuredClone(this.original?.snapshots.company??this.store.company()),
       },
       notes: this.form.controls.notes.value,
     };
@@ -607,11 +671,11 @@ export class QuoteWizardPage implements OnInit {
   }
 
   async save(): Promise<void> {
-    if (this.saving() || !this.validateThrough(5)) return;
+    if (this.saving() || (this.requested&&!this.target) || !this.validateThrough(5)) return;
     const record = this.buildRecord();
     if (!record) return;
     if (record.document.documentStatus === 'Final') {
-      const errors = this.validator.errors(record);
+      const errors = this.validator.errors(record,this.target??'quotation');
       if (errors.length) {
         this.message.set(`Final quotation cannot be saved yet: ${errors[0].message}${errors.length > 1 ? ` (+${errors.length - 1} more checks)` : ''}`);
         this.step.set(5);
@@ -624,13 +688,18 @@ export class QuoteWizardPage implements OnInit {
       return record.document[status] === 'Final' && this.form.controls[status].enabled;
     });
     if (issuing.length && !confirm('Lock the following documents as Final? ' + issuing.join(', '))) return;
-    if (record.document.documentStatus === 'Final' && !confirm('Lock ' + record.quoteNumber + ' revision ' + record.document.revisionNo + ' as Final? Later changes require a new revision.')) return;
+    if(this.target && !confirm('Replace the final '+titles[this.target]+' for '+record.quoteNumber+'? The previous copy will remain in history.'+
+      (this.target==='quotation' && this.store.findQuotation(record.id)?.order?' Check linked order amounts, payment approvals and draft documents after saving.':'')+
+      '\nPrevious total USD '+this.original!.calculation.invoiceTotalUsd.toFixed(2)+' · New total USD '+record.calculation.invoiceTotalUsd.toFixed(2)))return;
+    if (!this.target && record.document.documentStatus === 'Final' && !confirm('Lock ' + record.quoteNumber + ' revision ' + record.document.revisionNo + ' as Final? Use New revision or enable final edits to make changes.')) return;
     this.saving.set(true);
     try {
-      await this.store.saveQuotation(record);
+      if(this.target)await this.store.correctFinal(record,this.target,this.shipment);
+      else await this.store.saveQuotation(record);
       this.form.markAsPristine();
       this.saving.set(false);
-      await this.router.navigate(['/quotes', record.id, 'print']);
+      await this.router.navigate(this.shipment?['/orders',record.id,'shipments',this.shipment]:['/quotes',record.id,'print'],
+        {queryParams:{document:this.target==='quotation'?undefined:this.target}});
     } catch (error: unknown) {
       this.message.set(error instanceof Error ? error.message : 'The quotation could not be saved.');
     } finally {
@@ -640,10 +709,10 @@ export class QuoteWizardPage implements OnInit {
 
   private applyDefaultValues(): void {
     const settings = this.store.settings();
-    const product = this.store.products()[0];
-    const supplier = this.store.supplierPrices().find(item => item.productId === product?.id);
-    const packageOption = this.store.packaging()[0];
-    const lane = this.store.logistics()[0];
+    const product = this.catalog.products()[0];
+    const supplier = this.catalog.supplierPrices().find(item => item.productId === product?.id);
+    const packageOption = this.catalog.packaging()[0];
+    const lane = this.catalog.logistics()[0];
     const documentDefaults = createDefaultQuotationDocument('100% Advance TT', settings.defaultShipmentDays, 'FOB', 'advance-tt');
     this.form.patchValue({
       validityDays: settings.defaultValidityDays,
@@ -657,9 +726,9 @@ export class QuoteWizardPage implements OnInit {
       bankCostPercent: settings.bankCostPercent,
       priceRoundingUsdPerMt: settings.priceRoundingUsdPerMt,
       netMtPerContainer: settings.defaultNetMt20Ft,
-      buyerId: this.store.buyers()[0]?.id ?? '', productId: product?.id ?? '',
+      buyerId: this.catalog.buyers()[0]?.id ?? '', productId: product?.id ?? '',
       supplierPriceId: supplier?.id ?? '', packagingId: packageOption?.id ?? '',
-      logisticsId: lane?.id ?? '', agentId: this.store.agents()[0]?.id ?? '',
+      logisticsId: lane?.id ?? '', agentId: this.catalog.agents()[0]?.id ?? '',
       ...documentDefaults,
     }, { emitEvent: false });
     this.form.patchValue({
@@ -677,14 +746,32 @@ export class QuoteWizardPage implements OnInit {
   private loadRequestedQuotation(): void {
     const editId = this.route.snapshot.paramMap.get('id');
     const copyId = this.route.snapshot.queryParamMap.get('copy');
-    const source = this.store.findQuotation(editId || copyId || '');
+    let source = this.store.findQuotation(editId || copyId || '');
     if (!source) return;
+    if(editId && this.requested && this.store.finalEditing() && Object.hasOwn(titles,this.requested)){
+      const type=this.requested as PrintableDocumentType;
+      const snapshot=correctionRecord(source,type,this.shipment);
+      const original=snapshot?structuredClone(snapshot):undefined;
+      if(original && documentStatus(original,type)==='Final'){
+        source=original;
+        for(const product of [original.snapshots.product,...(original.lines??[]).map(l=>l.product)]){
+          const master=this.store.products().find(p=>p.id===product.id);
+          if(master&&master.hsCode!==product.hsCode&&(classification(product)||!/^\d{8}$/.test(product.hsCode.replace(/[.\s]/g,'')))&&
+            !classification({...product,hsCode:master.hsCode})){
+            product.hsCode=master.hsCode;
+            this.message.set('A flagged PCT code was refreshed from Master Data. Verify the code before saving.');
+          }
+        }
+        this.original=original;
+        this.target=type;
+      }
+    }
     if(source.lines?.length) this.form.patchValue({allocation:source.allocation ?? 'weight',
       items:source.lines.map(l=>({id:l.id,productId:l.product.id,supplierPriceId:l.supplier.id,packagingId:l.packaging.id,
         quantity:l.quantity,profit:l.profit,share:l.share}))},{emitEvent:false});
 
     const document = source.document ?? createDefaultQuotationDocument(source.input.paymentTerms, source.input.shipmentDays, source.input.tradeTerm, source.input.paymentMethod);
-    if (editId && this.store.isQuotationLocked(source)) {
+    if (editId && !this.target && this.store.isQuotationLocked(source)) {
       this.revisionSourceId = source.id;
       this.revisionRootId = source.revisionRootId || source.id;
       this.revisionSourceNo = document.revisionNo;
@@ -718,12 +805,54 @@ export class QuoteWizardPage implements OnInit {
     if (copyId) {
       this.form.controls.quoteDate.setValue(todayIso(),{emitEvent:false});
       this.freshReferences();
+    } else if(this.target){
+      this.form.controls.documentStatus.disable({emitEvent:false});
+      this.form.controls.revisionNo.disable({emitEvent:false});
+      for(const type of linkedTypes){
+        const [number,date,status]=docFields[type];
+        this.form.controls[status].disable({emitEvent:false});
+        if(type!==this.target && (this.target!=='quotation'||document[status]==='Final')){
+          this.form.controls[number].disable({emitEvent:false});
+          this.form.controls[date].disable({emitEvent:false});
+        }
+        if(this.shipment)this.form.controls[number].disable({emitEvent:false});
+      }
+      if(this.target==='commercial-invoice'||this.target==='packing-list'){
+        const current=this.store.findQuotation(editId!)!.document;
+        this.form.patchValue({proformaInvoiceNumber:current.proformaInvoiceNumber,proformaInvoiceDate:current.proformaInvoiceDate,
+          proformaInvoiceStatus:current.proformaInvoiceStatus,salesContractStatus:current.salesContractStatus,
+          salesContractDate:current.salesContractDate,salesContractNumber:current.salesContractNumber},{emitEvent:false});
+      }
+      if(this.target==='packing-list'&&this.shipment){
+        const invoice=correctionRecord(this.store.findQuotation(editId!)!,'commercial-invoice',this.shipment);
+        if(invoice)this.form.patchValue({commercialInvoiceNumber:invoice.document.commercialInvoiceNumber,commercialInvoiceDate:invoice.document.commercialInvoiceDate},{emitEvent:false});
+      }
+      if(this.target==='packing-list'&&!this.shipment){
+        const live=this.store.findQuotation(editId!)!;
+        this.form.patchValue({commercialInvoiceNumber:live.document.commercialInvoiceNumber,commercialInvoiceDate:live.document.commercialInvoiceDate},{emitEvent:false});
+      }
+      if(this.target!=='quotation'||this.route.snapshot.queryParamMap.has('controls'))this.step.set(4);
     } else {
       for (const type of linkedTypes) {
         const keys = docFields[type];
         if (document[keys[2]] === 'Final') for (const key of keys) this.form.controls[key].disable({emitEvent:false});
       }
     }
+  }
+
+  proposeClauses(){
+    const field=this.form.controls.agreedTerms;
+    if(field.value.trim())return;
+    field.setValue([
+      'Changes and priority: Both parties must sign amendments. Signed amendments take priority over this contract, then its annex and the referenced quotation. Conflicting PO terms require express written acceptance.',
+      'Artwork: Buyer approval of final artwork, marks and packing is required before branded production. Later changes require written agreement on cost and delivery.',
+      'Risk and ownership: Risk passes under the named delivery term. Title passes on full payment to the extent permitted by applicable law.',
+      'Delay and default: Give prompt written notice of missed payment or performance. Agree a cure period in writing before suspension or cancellation. Document any committed costs and losses.',
+      'Force majeure: Notify the other party promptly of events beyond reasonable control, provide evidence, mitigate delay and agree a revised schedule or termination in writing.',
+      'Demurrage and detention: Each party bears documented charges attributable to its delay, subject to the agreed delivery term.',
+      'Liability: Each party must mitigate loss. Any agreed limits remain subject to mandatory law.'
+    ].join('\n'));
+    field.markAsDirty();
   }
 
   private buildInput(): QuotationInput {
@@ -786,6 +915,21 @@ export class QuoteWizardPage implements OnInit {
       packingListDate: raw.packingListDate || raw.quoteDate,
       packingListStatus: raw.packingListStatus,
       purchaseOrderRef: raw.purchaseOrderRef || 'N/A', billOfLadingNumber: raw.billOfLadingNumber,
+      invoiceFreight:raw.invoiceFreight,invoiceInsurance:raw.invoiceInsurance,invoiceAdvance:raw.invoiceAdvance,deliveryDeadline:raw.deliveryDeadline,
+      piValidity: raw.piValidity,
+      poDate: raw.poDate,
+      importerId: raw.importerId,
+      destinationCountry: raw.destinationCountry,
+      actualCarrier: raw.actualCarrier,
+      lotDetails: raw.lotDetails,
+      containerPlan: raw.containerPlan,
+      creditNumber: raw.creditNumber,
+      creditDate: raw.creditDate,
+      issuingBank: raw.issuingBank,
+      governingLaw: raw.governingLaw,
+      disputeTerms: raw.disputeTerms,
+      claimTerms: raw.claimTerms,
+      agreedTerms: raw.agreedTerms,
       shippingMarks: raw.shippingMarks, transportMode: raw.transportMode, shipmentDate: raw.shipmentDate,
       vesselName: raw.vesselName, voyageNumber: raw.voyageNumber,
       containerNumbers: raw.containerNumbers, consigneeDetails: raw.consigneeDetails,
@@ -802,7 +946,7 @@ export class QuoteWizardPage implements OnInit {
     if (!this.existingId && !this.revisionSourceId) {
       for (const type of linkedTypes) {
         const control = this.form.controls[docFields[type][0]];
-        if (!control.dirty) control.setValue(deriveDocumentNumber(this.previewQuoteNumber(),type),{emitEvent:false});
+        if (!control.dirty) control.setValue(this.availableReference(type),{emitEvent:false});
       }
     }
   }
@@ -825,7 +969,22 @@ export class QuoteWizardPage implements OnInit {
   private defaultDocumentNumber(prefix: 'PI' | 'SC' | 'CI' | 'PL'): string {
     const type = { PI: 'proforma', SC: 'sales-contract', CI: 'commercial-invoice', PL: 'packing-list' }[prefix] as
       'proforma' | 'sales-contract' | 'commercial-invoice' | 'packing-list';
-    return deriveDocumentNumber(this.previewQuoteNumber(), type);
+    return this.availableReference(type);
+  }
+
+  private availableReference(type: typeof linkedTypes[number]): string {
+    const base = deriveDocumentNumber(this.previewQuoteNumber(), type);
+    const used = new Set(this.store.quotations()
+      .filter(q => q.id !== this.existingId)
+      .map(q => documentNumber(q,type).toUpperCase()));
+    if (!used.has(base.toUpperCase())) return base;
+    // A local and an export quote can share a numeric suffix. Revisions also reuse the quote number.
+    const suffix = this.revisionSourceId ? 'R' + this.form.controls.revisionNo.value :
+      this.form.controls.tradeTerm.value === 'LOCAL' ? 'LQ' : 'EQ';
+    const candidate = base + '-' + suffix;
+    let value = candidate;
+    for (let sequence = 2; used.has(value.toUpperCase()); sequence++) value = candidate + '-' + sequence;
+    return value;
   }
 
   private validateThrough(end: number): boolean {
@@ -849,7 +1008,7 @@ export class QuoteWizardPage implements OnInit {
         }
       }
       if (i === 0) {
-        if (!this.store.buyers().some(b => b.id === f.buyerId.value)) return this.problem(i, 'buyerId', 'Select an available buyer.');
+        if (!this.catalog.buyers().some(b => b.id === f.buyerId.value)) return this.problem(i, 'buyerId', 'Select an available buyer.');
         if (f.paymentMethod.value === 'split' && splitError(this.parts.value))
           return this.problem(i, 'paymentMethod', splitError(this.parts.value));
         if (Math.abs(f.advancePercent.value + f.balancePercent.value - 100) > 0.001)
@@ -884,6 +1043,9 @@ export class QuoteWizardPage implements OnInit {
     this.invalidField.set(field);
     requestAnimationFrame(() => {
       const element = document.querySelector<HTMLElement>('[formControlName="' + field + '"]');
+      for(let node=element?.parentElement;node;node=node.parentElement){
+        if(node instanceof HTMLDetailsElement)node.open=true;
+      }
       element?.focus({ preventScroll: true });
       element?.scrollIntoView({ block: 'center' });
     });
@@ -891,4 +1053,5 @@ export class QuoteWizardPage implements OnInit {
   }
 
   readonly invalidField = signal('');
+  get dirty() { return this.form.dirty; }
 }

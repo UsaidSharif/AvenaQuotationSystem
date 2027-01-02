@@ -26,6 +26,8 @@ export function shipmentCopy(q:QuotationRecord,id:string,type:ShippingDocument):
   const shipments = q.order?.tracking?.shipments;
   const s = shipments?.find(item=>item.id===id);
   if (!s || !shipments || !q.order) return;
+  const corrected=q.shipmentCopies?.find(item=>item.shipment===id && item.type===type);
+  if(corrected)return corrected.copy;
   const f = s.issued;
   const load = (type==='commercial-invoice' ? f?.invoice : f?.packing) ?? s;
   const serial = s.serial ?? shipments.indexOf(s)+1;
@@ -36,10 +38,14 @@ export function shipmentCopy(q:QuotationRecord,id:string,type:ShippingDocument):
   const document = {
     ...q.document,
     commercialInvoiceNumber:number('commercial-invoice'), packingListNumber:number('packing-list'),
-    commercialInvoiceDate:f?.invoiceDate || localDay(), packingListDate:f?.packingDate || localDay(),
+    commercialInvoiceDate:q.shipmentCopies?.find(v=>v.shipment===id&&v.type==='commercial-invoice')?.copy.document.commercialInvoiceDate||f?.invoiceDate || localDay(), packingListDate:f?.packingDate || localDay(),
     purchaseOrderRef:(f?.po ?? q.order.buyerReference) || q.document.purchaseOrderRef,
     vesselName:load.vessel, voyageNumber:load.voyage, billOfLadingNumber:load.bill,
     containerNumbers:load.containers, sealNumber:load.seals, etd:load.etd, eta:load.eta,
+    invoiceFreight:load.invoiceFreight,invoiceInsurance:load.invoiceInsurance,invoiceAdvance:load.invoiceAdvance,
+    actualCarrier:load.carrier,containerPlan:load.containerPlan??'',lotDetails:load.lotDetails??'',
+    creditDate:load.creditDate||q.document.creditDate,issuingBank:load.issuingBank||q.document.issuingBank,
+    creditNumber:load.creditNumber||q.document.creditNumber||q.order.po?.lcRef||'',poDate:q.order.po?.date||q.document.poDate,
     shipmentDate:load.departed, shippingMarks:load.marks || '', transportMode:load.mode || '',
     stuffingDate:load.stuffing || '', verifiedGrossMassKg:load.vgm || 0
   };

@@ -1,3 +1,4 @@
+import { integrityIssues } from './record-integrity';
 import { validateBundle } from './bundle-validation';
 import { Injectable, signal } from '@angular/core';
 import { BackupBundle } from '../models/domain.models';
@@ -33,6 +34,45 @@ export class LocalFileDataService {
   readonly busy=signal(false);
   private handle?:Handle;
   private baseline='';
+  private knownIssues = new Map<string,string>();
+  readonly integrityWarning = signal('');
+  readonly externalChange = signal('');
+  private checking = false;
+  private generation = 0;
+
+  private rememberIssues(issues: Map<string,string>) {
+    this.knownIssues = issues;
+    this.integrityWarning.set(issues.size ? 'Existing data needs review (' + issues.size + '). ' +
+      issues.values().next().value : '');
+  }
+
+  private lastRead = 0;
+  private fileStamp = '';
+  private rememberFile(file: File) {
+    this.fileStamp = file.size + '/' + file.lastModified;
+    this.lastRead = performance.now();
+  }
+
+  async checkForChanges(force=false) {
+    const handle = this.handle;
+    if (!handle || !this.connected() || this.checking || this.busy()) return;
+    const generation = this.generation;
+    this.checking = true;
+    try {
+      const file = await handle.getFile();
+      // Skip idle reads only. The pre-write checks always compare the full contents.
+      if (!force && !this.externalChange() && this.fileStamp === file.size + '/' + file.lastModified &&
+          performance.now() - this.lastRead < 30000) return;
+      const text = await file.text();
+      if (generation !== this.generation || this.busy()) return;
+      if (text === this.baseline) this.rememberFile(file);
+      this.externalChange.set(text === this.baseline ? '' :
+        'This file changed elsewhere. Keep a copy of any unfinished edits, then reload and reopen the file.');
+    } catch {
+      if (generation === this.generation && !this.busy())
+        this.externalChange.set('Cannot check the linked file. Check its location and edit permission before saving.');
+    } finally { this.checking = false; }
+  }
 
   private async permission(handle:Handle){
     const options={mode:'readwrite'} as const;
@@ -46,6 +86,8 @@ export class LocalFileDataService {
     const file=await handle.getFile();
     const text=await file.text();
     const bundle=prepare(this.parseBundle(text));
+    this.rememberFile(file);
+    this.rememberIssues(integrityIssues(bundle));
     this.attach(handle,text,'Linked · '+new Date(file.lastModified).toLocaleString());
     return bundle;
   }
@@ -75,28 +117,50 @@ export class LocalFileDataService {
     const handle=this.handle;
     if(!handle)throw new Error('Open your data file first.');
     if(this.busy())throw new Error('A save is in progress. Wait for it to finish and retry.');
+    this.generation++;
     this.busy.set(true);
     this.diskWarning.set(false);
     this.diskStatus.set('Saving to file…');
     try{
       await this.permission(handle);
       const contents=JSON.stringify({...bundle,exportedAt:new Date().toISOString()},null,2);
-      validateBundle(JSON.parse(contents));
+      const serialized = JSON.parse(contents);
+      validateBundle(serialized);
+      const issues = integrityIssues(serialized);
+      for (const [key,message] of issues) {
+        if (!this.knownIssues.has(key)) throw new Error(message);
+      }
       const check=async()=>{
         if(await (await handle.getFile()).text()!==this.baseline)throw new Error(stale);
       };
       const commit=async()=>{
-        await check();
-        const stream=await handle.createWritable({mode:'exclusive'});
-        try{
-          await stream.write(contents);
-          // The writable stages the replacement until close. Reject a stale editor before publishing.
-          await check();
-          await stream.close();
-        }catch(error){await stream.abort().catch(()=>{});throw error;}
-        const written=await (await handle.getFile()).text();
+        for (let attempt=0; ; attempt++) {
+          let stream: Awaited<ReturnType<Handle['createWritable']>> | undefined;
+          let closing=false;
+          try {
+            await check();
+            stream=await handle.createWritable({mode:'exclusive'});
+            await stream.write(contents);
+            await check();
+            closing=true;
+            await stream.close();
+            break;
+          } catch(error) {
+            await stream?.abort().catch(()=>{});
+            // Once close starts, the write outcome may be unknown. Never replay it.
+            if (closing || attempt >= 2 || !(error instanceof DOMException) ||
+                !['NotReadableError','NoModificationAllowedError','InvalidStateError'].includes(error.name)) throw error;
+            this.diskStatus.set('Saving to file… Retrying ' + (attempt + 1) + ' of 2');
+            await new Promise(resolve=>setTimeout(resolve,250*(attempt+1)));
+          }
+        }
+        const savedFile=await handle.getFile();
+        const written=await savedFile.text();
         if(written!==contents)throw new Error('Could not verify the saved file. Reopen it to check the latest data.');
         this.baseline=written;
+        this.rememberFile(savedFile);
+        this.externalChange.set('');
+        this.rememberIssues(issues);
         this.diskStatus.set('Saved · '+new Date().toLocaleTimeString());
       };
       if(navigator.locks)await navigator.locks.request('avena-file-write',commit);
@@ -104,6 +168,7 @@ export class LocalFileDataService {
     }catch(error){
       const message=error instanceof Error && error.message===stale ? stale :
         'File save not confirmed. '+(error instanceof Error?error.message:'Check file access and try again.');
+      this.externalChange.set('');
       this.diskWarning.set(true);
       this.diskStatus.set(message);
       throw new Error(message);

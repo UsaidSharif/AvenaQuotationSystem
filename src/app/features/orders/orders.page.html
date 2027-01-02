@@ -21,11 +21,11 @@
   @for (r of groups().get(filter()); track r.q.id) {
     <a class="card card-body order-row" [routerLink]="['/orders',r.q.id]">
       <div><strong>{{ r.order.number }}</strong><b>{{ r.q.snapshots.buyer.companyName }}</b>
-        <small>PO {{ r.order.buyerReference || 'pending' }} · {{ lineSummary(r.q) }}</small></div>
+        <small>PO {{ r.order.buyerReference || 'pending' }} · {{ poStatus(r.q) }} · {{ lineSummary(r.q) }}</small></div>
       <div><b>{{ r.q.calculation.invoiceTotalUsd | currency:'USD':'code' }}</b>
         <span>{{ r.delivered }} / {{ r.total }} MT delivered</span>
         <progress [value]="r.delivered" [max]="r.total" aria-label="Delivered quantity"></progress></div>
-      <div><span><span class="badge" [class.success]="r.status==='Delivered'">{{ r.status }}</span>
+      <div><span><span class="badge" [class.success]="r.status==='Delivered'">{{ r.status==='Confirmed' && r.order.po && !r.order.po.confirmed ? 'Pending confirmation' : r.status }}</span>
         @if(r.late){ <span class="badge danger">Overdue</span> }</span>
         <span>{{ r.order.tracking?.shipments?.length || 0 }} {{ r.order.tracking?.shipments?.length === 1 ? 'shipment' : 'shipments' }} · {{ r.q.snapshots.logistics.portOfDischarge }}</span>
         <small>Delivery target {{ (r.order.tracking?.due | date) || 'not set' }}</small></div>

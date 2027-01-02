@@ -1,3 +1,5 @@
+import { poError } from './buyer-po';
+import { validatePasswordRecord } from './final-password';
 import { BackupBundle, QuotationRecord } from '../models/domain.models';
 import { localDay, partialAllowed, trackingError } from './order-tracking';
 import { allocationError, mt } from './mixed-quote';
@@ -150,7 +152,7 @@ const shapes: Record<string, Record<string, string>> = {
     "ProfitMethod": "profitMethod"
   },
   "QuotationDocumentDetails": {
-    "string": "revisionNo buyerRfqRef incotermNamedPlace priceBasis finalInvoiceBasis shipmentPlan lcOpeningDeadline partialShipment transshipment containerStuffing stuffingDate sealNumber etd eta shipmentCommencement latestShipmentDateText lcExpiryPlace presentationPeriod lcConfirmation confirmationCharges bankCharges amendmentCharges documentDiscrepancyCharges draftLcReview lcGoverningRules freightValidity insuranceForCif taxesDuties specialLegalization buyerDocumentaryWording finalShipmentInstructions standardDocumentsIncluded additionalDocuments commercialConditions qualityPackingInspectionTerms shipmentDocumentationTerms paymentSecurityTerms authenticityAcceptanceTerms securityNotice buyerAcknowledgement proformaInvoiceNumber proformaInvoiceDate salesContractNumber salesContractDate commercialInvoiceNumber commercialInvoiceDate packingListNumber packingListDate purchaseOrderRef billOfLadingNumber vesselName voyageNumber containerNumbers consigneeDetails notifyParty shippingMarks? transportMode? shipmentDate?",
+    "string": "revisionNo buyerRfqRef incotermNamedPlace priceBasis finalInvoiceBasis shipmentPlan lcOpeningDeadline partialShipment transshipment containerStuffing stuffingDate sealNumber etd eta shipmentCommencement latestShipmentDateText lcExpiryPlace presentationPeriod lcConfirmation confirmationCharges bankCharges amendmentCharges documentDiscrepancyCharges draftLcReview lcGoverningRules freightValidity insuranceForCif taxesDuties specialLegalization buyerDocumentaryWording finalShipmentInstructions standardDocumentsIncluded additionalDocuments commercialConditions qualityPackingInspectionTerms shipmentDocumentationTerms paymentSecurityTerms authenticityAcceptanceTerms securityNotice buyerAcknowledgement proformaInvoiceNumber proformaInvoiceDate salesContractNumber salesContractDate commercialInvoiceNumber commercialInvoiceDate packingListNumber packingListDate purchaseOrderRef billOfLadingNumber vesselName voyageNumber containerNumbers consigneeDetails notifyParty shippingMarks? transportMode? shipmentDate? invoiceFreight? invoiceInsurance? invoiceAdvance? deliveryDeadline? piValidity? poDate? importerId? destinationCountry? actualCarrier? lotDetails? containerPlan? creditNumber? creditDate? issuingBank? governingLaw? disputeTerms? claimTerms? agreedTerms?",
     "DocumentStatus": "documentStatus proformaInvoiceStatus salesContractStatus commercialInvoiceStatus packingListStatus",
     "number": "quantityTolerancePercent verifiedGrossMassKg",
     "VesselService": "vesselService"
@@ -283,8 +285,10 @@ export function revisionKey(quoteNumber: string, revisionNo: string): string {
 
 export function validateBundle(bundle: BackupBundle): void {
   check(bundle, 'BackupBundle', 'data');
+  if(bundle.finalEditPassword!==undefined)validatePasswordRecord(bundle.finalEditPassword);
   const seen = new Set<string>();
   const orders = new Set<string>();
+  const buyerPOs = new Map<string,boolean>();
   const orderedQuotes = new Set<string>();
   for (const quote of bundle.quotations) {
     if (quote.order !== undefined && (!quote.order || typeof quote.order.number !== 'string' ||
@@ -295,10 +299,19 @@ export function validateBundle(bundle: BackupBundle): void {
       const number = quote.order.number.trim().toUpperCase();
       const reference = quote.quoteNumber.trim().toUpperCase();
       if (orders.has(number) || orderedQuotes.has(reference)) throw new Error('Duplicate sales order in file.');
+      const problem=poError(quote);
+      if(problem) throw new Error(number+' · '+problem);
+      if(quote.order.buyerReference.trim() && !/^(n\/a|pending|tba|-)$/i.test(quote.order.buyerReference.trim())){
+        const poKey=JSON.stringify([quote.snapshots.buyer.id,quote.order.buyerReference.trim().toUpperCase()]);
+        // Older files can already contain shared references. Do not block opening those files.
+        if(buyerPOs.has(poKey) && (buyerPOs.get(poKey)||quote.order.po))
+          throw new Error('This buyer PO number is already linked to another order.');
+        buyerPOs.set(poKey,!!quote.order.po);
+      }
       orders.add(number);
       orderedQuotes.add(reference);
       if(quote.order.costing!==undefined){
-        const problem=costError(quote,quote.order.costing);
+        const problem=costError(quote,quote.order.costing,true);
         if(problem)throw new Error(number+' · '+problem);
       }
       if (quote.order.tracking !== undefined) {
@@ -314,6 +327,33 @@ export function validateBundle(bundle: BackupBundle): void {
     }
     if (quote.documentHistory !== undefined && (!Array.isArray(quote.documentHistory) || quote.documentHistory.some(e =>
       !e || typeof e.file !== 'string' || typeof e.action !== 'string' || !Number.isFinite(Date.parse(e.at))))) throw new Error('Invalid document history.');
+    const confirmation=quote.order?.confirmationCopy;
+    if(confirmation!==undefined){
+      check(confirmation,'QuotationRecord','confirmationCopy');
+      if(!quote.order?.po?.confirmed || confirmation.id!==quote.id || confirmation.order || confirmation.frozen ||
+         confirmation.finalHistory || confirmation.shipmentCopies || confirmation.documentHistory ||
+         confirmation.document.documentStatus!=='Final')throw new Error('Invalid confirmation copy.');
+    }
+    for(const list of [quote.finalHistory,quote.shipmentCopies]){
+      if(list===undefined)continue;
+      if(!Array.isArray(list))throw new Error('Invalid correction history.');
+      for(const entry of list){
+        if(!entry || !['quotation',...linkedTypes].includes(entry.type) || typeof entry.shipment!=='string')
+          throw new Error('Invalid corrected document.');
+        const saved=entry.copy;
+        check(saved,'QuotationRecord','corrected.'+entry.type);
+        if(saved.id!==quote.id || saved.frozen || saved.order || saved.finalHistory || saved.shipmentCopies ||
+           saved.documentHistory || documentStatus(saved,entry.type)!=='Final')throw new Error('Invalid final copy.');
+        if(list===quote.finalHistory){
+          if(!('at' in entry)||typeof entry.at!=='string'||!Number.isFinite(Date.parse(entry.at)))throw new Error('Invalid correction date.');
+        }else{
+          const load=quote.order?.tracking?.shipments.find(s=>s.id===entry.shipment);
+          if(!load?.issued || !(entry.type==='packing-list'?load.issued.packingDate:
+            entry.type==='commercial-invoice'&&load.issued.invoiceDate) || saved.calculation.loading.totalNetMt!==load.quantity)
+            throw new Error('Corrected shipment does not match the order.');
+        }
+      }
+    }
     if (quote.frozen !== undefined) {
       if (!quote.frozen || typeof quote.frozen !== 'object' || Array.isArray(quote.frozen)) throw new Error('Invalid document archive.');
       for (const type of linkedTypes) {
